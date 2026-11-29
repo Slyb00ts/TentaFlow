@@ -15,6 +15,8 @@ WORKDIR /build/whisper.cpp
 # Jawna lista architektur GPU - GGML nie ma sm_103 w domyslnej liscie.
 # 103-real = B300, 100-real = B200; pozostale (Turing/Ampere/Ada/Hopper/Blackwell
 # consumer) dla kompatybilnosci wstecz z innymi GPU.
+# 121-real = GB10 (DGX Spark): without it the server loads the model and dies
+# at the first request with "no kernel image is available".
 # libggml-cuda uzywa CUDA Driver API (VMM: cuMemMap/cuDeviceGetAttribute), wiec
 # link MUSI dociagnac stub `libcuda` z lib64/stubs (w obrazie -devel). Bez tego
 # `undefined reference to cuMemMap...` przy linkowaniu whisper-server. W runtime
@@ -25,7 +27,7 @@ ENV LIBRARY_PATH="/usr/local/cuda/lib64/stubs:${LIBRARY_PATH}"
 # zostaje dynamiczny (dostarcza go NVIDIA Container Toolkit w runtime).
 RUN cmake -B build -DGGML_CUDA=ON -DWHISPER_SERVER=ON -DCMAKE_BUILD_TYPE=Release \
       -DBUILD_SHARED_LIBS=OFF \
-      -DCMAKE_CUDA_ARCHITECTURES="75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real" \
+      -DCMAKE_CUDA_ARCHITECTURES="75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real;121-real" \
       -DCMAKE_EXE_LINKER_FLAGS="-L/usr/local/cuda/lib64/stubs -lcuda" \
     && cmake --build build --target whisper-server -j"$(nproc)" \
     && strip build/bin/whisper-server

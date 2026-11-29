@@ -15,17 +15,13 @@ use tracing::info;
 use super::piper_tokens::{generate_tokens_from_piper_json, heal_missing_space_token};
 use super::{SynthesizeParams, SynthesizeResult, TtsEngine, TtsModelInfo};
 
-/// Katalog cache na pobrane bundle VITS Piper. Wspolny prefix dla wszystkich
-/// repozytoriow sherpa-onnx — kazde repo ma swoj podkatalog (zsanityzowana
-/// nazwa repo). Lokalizacja: `<dirs::data_dir>/tentaflow/models/sherpa-onnx/`.
-fn sherpa_cache_dir() -> PathBuf {
-    let base = dirs::data_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("tentaflow")
-        .join("models")
-        .join("sherpa-onnx");
-    std::fs::create_dir_all(&base).ok();
-    base
+/// **The engine's directory of prepared voices, at the models root.** A
+/// voice's files are a Hugging Face repository's and lie in the node's hub
+/// cache with every other engine's; what lies here is what the engine made
+/// of them for sherpa-onnx (one flat directory a voice: the `.onnx` with the
+/// metadata the loader asks for, `tokens.txt`, `espeak-ng-data/`).
+fn prepared_voices_dir() -> PathBuf {
+    crate::paths::models_root().join("sherpa-onnx")
 }
 
 /// Repo HF z gwarantowanym katalogiem `espeak-ng-data/` — uzywany jako shared
@@ -56,48 +52,36 @@ fn voice_tuning(model_stem: &str) -> Option<(f32, f32)> {
         .map(|(_, ls, ns)| (*ls, *ns))
 }
 
-/// Pobiera bundle VITS Piper z HuggingFace i przygotowuje go do uzycia przez
-/// sherpa-onnx. Obsluguje dwa formaty repozytoriow:
+/// **Brings a VITS Piper voice of a Hugging Face repository to the node and
+/// prepares it for sherpa-onnx.** The repository's files go to the hub cache
+/// through the one store; the prepared directory is laid out from the
+/// snapshot. Two kinds of repository are served:
 ///
-/// 1. Sherpa-compatible bundle — w korzeniu `<voice>.onnx` + `tokens.txt`
-///    + `espeak-ng-data/`. Pobranie jeden-do-jeden.
+/// 1. A sherpa bundle: `<voice>.onnx`, `tokens.txt` and `espeak-ng-data/`.
+/// 2. A raw Piper voice: `<voice>.onnx` and `<voice>.onnx.json`. `tokens.txt`
+///    is generated from the `phoneme_id_map`, the ONNX metadata the loader
+///    asks for is appended to a copy of the model, and `espeak-ng-data/`
+///    comes from `ESPEAK_FALLBACK_REPO`.
 ///
-/// 2. Raw Piper voice — `<voice>.onnx` + `<voice>.onnx.json` (Piper config),
-///    bez `tokens.txt` i czesto bez `espeak-ng-data/`. Funkcja wtedy:
-///      a) generuje `tokens.txt` z `phoneme_id_map` w `.onnx.json`,
-///      b) doklada `espeak-ng-data/` ze wspolnego cache (pobiera raz z
-///         `ESPEAK_FALLBACK_REPO`, potem kopiuje per-repo).
-///
-/// Wieloplikowe repo (np. `WitoldG/polish_piper_models` z kilkoma voices w
-/// podkatalogach) jest splaszczane: wybieramy alfabetycznie pierwszy `.onnx`
-/// i pobieramy tylko pliki z jego podkatalogu, zapisujac je w korzeniu
-/// lokalnego cache.
-///
-/// Cache jest idempotentny — jezeli `tokens.txt` + `<x>.onnx` juz istnieja,
-/// funkcja zwraca natychmiast.
+/// A repository of several voices gives one: the alphabetically first
+/// `.onnx`. A voice that is prepared is answered without the network.
 pub async fn prepare_model(repo_id: &str) -> Result<PathBuf> {
+    use crate::hub::model_store::{ModelDownloadSelection, ModelStore};
+
     let safe_name = repo_id
         .replace('/', "_")
         .chars()
         .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == '.')
         .collect::<String>();
-    let target = sherpa_cache_dir().join(&safe_name);
-    std::fs::create_dir_all(&target).ok();
+    let target = prepared_voices_dir().join(&safe_name);
 
-    // Idempotencja: jesli mamy juz tokens.txt + .onnx + espeak-ng-data,
-    // konczymy bez sieciowych operacji.
     if target.join("tokens.txt").exists()
         && target.join("espeak-ng-data").is_dir()
         && find_file_with_ext(&target, ".onnx").is_some()
     {
-        info!(
-            "[sherpa-onnx] uzywam istniejacego cache: {}",
-            target.display()
-        );
-        // Cache z wczesniejszej wersji moze nie miec wstrzyknietych metadanych
-        // ONNX dla raw Piper voices — domykamy idempotentnie. tokens.txt moze
-        // tez pochodzic z wersji pomijajacej phoneme spacji — naprawiamy
-        // (patrz piper_tokens::heal_missing_space_token).
+        info!("[sherpa-onnx] the voice is prepared: {}", target.display());
+        // A directory an earlier version prepared may lack the ONNX metadata
+        // of a raw Piper voice, or the space phoneme in `tokens.txt`.
         let t = target.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
             if let Some(onnx_json) = find_file_with_ext(&t, ".onnx.json") {
@@ -110,13 +94,31 @@ pub async fn prepare_model(repo_id: &str) -> Result<PathBuf> {
         return Ok(target);
     }
 
-    let repo = repo_id.to_string();
-    let target_clone = target.clone();
-    info!("[sherpa-onnx] pobieranie {} -> {}", repo, target.display());
+    let store = ModelStore::shared();
+    let listed = store.listing(repo_id, None).await.map_err(|e| anyhow!(e))?;
+    let files = voice_files(repo_id, &listed)?;
+    info!("[sherpa-onnx] {repo_id}: {} files of one voice", files.len());
+    let named = files.iter().map(|file| file.path.clone()).collect();
+    let snapshot = store
+        .fetch_to_log(repo_id, None, ModelDownloadSelection::Files(named), None, "tts")
+        .await
+        .map_err(|e| anyhow!(e))?;
+    // A voice needs the eSpeak phonemizer's data: without it there is no sound.
+    let espeak = if files.iter().any(|file| file.path.starts_with(ESPEAK_DATA)) {
+        None
+    } else {
+        let under = ModelDownloadSelection::Under(vec![ESPEAK_DATA.trim_end_matches('/').into()]);
+        let shared = store
+            .fetch_to_log(ESPEAK_FALLBACK_REPO, None, under, None, "tts")
+            .await
+            .map_err(|e| anyhow!(e))?;
+        Some(shared.join(ESPEAK_DATA))
+    };
 
+    let laid_out = target.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
-        download_and_prepare(&repo, &target_clone)?;
-        ensure_piper_onnx_metadata(&target_clone)
+        lay_out(&snapshot, &files, espeak.as_deref(), &laid_out)?;
+        ensure_piper_onnx_metadata(&laid_out)
     })
     .await
     .context("blocking task panic")??;
@@ -124,220 +126,137 @@ pub async fn prepare_model(repo_id: &str) -> Result<PathBuf> {
     Ok(target)
 }
 
-/// Klient HTTP do pobierania modeli z HF. Bez hf-hub (patrz `download_and_prepare`
-/// — symlinki hf-hub padaja EPERM na iOS). User-agent jak reszta naszych downloadow.
-fn hf_blocking_client() -> Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
-        .user_agent(concat!("tentaflow/", env!("CARGO_PKG_VERSION")))
-        .timeout(std::time::Duration::from_secs(600))
-        .connect_timeout(std::time::Duration::from_secs(30))
-        .build()
-        .context("build reqwest blocking client")
+/// The directory of the eSpeak data in a repository and in a prepared voice.
+const ESPEAK_DATA: &str = "espeak-ng-data/";
+
+/// A file of a voice: its path in the repository and its name in the
+/// prepared directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VoiceFile {
+    path: String,
+    name: String,
 }
 
-/// Lista plikow w repo HF przez publiczne API (`/api/models/<repo>`). Zwraca
-/// `siblings[].rfilename`. Tylko HTTP GET — nic nie pisze na dysk (iOS-safe).
-fn hf_list_files(client: &reqwest::blocking::Client, repo: &str) -> Result<Vec<String>> {
-    let url = format!("https://huggingface.co/api/models/{repo}");
-    let json: serde_json::Value = client
-        .get(&url)
-        .send()
-        .with_context(|| format!("GET {url}"))?
-        .error_for_status()
-        .with_context(|| format!("HF API info({repo})"))?
-        .json()
-        .with_context(|| format!("parse HF model info ({repo})"))?;
-    let files = json
-        .get("siblings")
-        .and_then(|s| s.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|s| {
-                    s.get("rfilename")
-                        .and_then(|v| v.as_str())
-                        .map(String::from)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+/// **The files of one voice among a repository's paths**: the alphabetically
+/// first `.onnx` and what belongs to it. A voice in a directory of the
+/// repository is flattened (its files are named without the directory); in a
+/// repository that holds several voices side by side, the model and the
+/// configuration of the others are left out, while what the voices share
+/// (`tokens.txt`, a lexicon, the eSpeak data) is taken.
+fn voice_files(repo: &str, listed: &[String]) -> Result<Vec<VoiceFile>> {
+    let model = listed
+        .iter()
+        .filter(|path| path.ends_with(".onnx") && !path.starts_with('.'))
+        .min()
+        .ok_or_else(|| anyhow!("repository {repo} holds no .onnx file"))?;
+    let directory = model.rfind('/').map_or("", |at| &model[..=at]);
+    let stem = model.strip_suffix(".onnx").unwrap_or(model);
+
+    let mut files = Vec::new();
+    for path in listed {
+        if path.starts_with('.') {
+            continue;
+        }
+        let espeak = path.starts_with(ESPEAK_DATA);
+        let Some(name) = path.strip_prefix(directory).filter(|name| !name.is_empty()) else {
+            if espeak {
+                files.push(VoiceFile {
+                    path: path.clone(),
+                    name: path.clone(),
+                });
+            }
+            continue;
+        };
+        let of_a_voice = name.ends_with(".onnx") || name.ends_with(".onnx.json");
+        let wanted = name == "tokens.txt"
+            || of_a_voice
+            || espeak
+            || name == "lexicon.txt"
+            || name == "dict_dir/lexicon.txt";
+        if !wanted || (directory.is_empty() && of_a_voice && !path.starts_with(stem)) {
+            continue;
+        }
+        files.push(VoiceFile {
+            path: path.clone(),
+            name: if espeak { path.clone() } else { name.to_string() },
+        });
+    }
+    let has = |end: &str| files.iter().any(|file| file.name.ends_with(end));
+    if !has("tokens.txt") && !has(".onnx.json") {
+        anyhow::bail!(
+            "repository {repo} has neither tokens.txt nor <voice>.onnx.json: no tokens can be built"
+        );
+    }
     Ok(files)
 }
 
-/// Pobiera pojedynczy plik z repo HF (`resolve/main/<rfilename>`) wprost do
-/// `dest`, streamingiem. Tworzy katalogi rodzica. Bez symlinkow — dziala na iOS.
-fn hf_download_file(
-    client: &reqwest::blocking::Client,
-    repo: &str,
-    rfilename: &str,
-    dest: &Path,
+/// **Lays a voice out for sherpa-onnx from its snapshot.** A file the engine
+/// writes later is a copy: the model of a raw Piper voice (metadata is
+/// appended to it) and `tokens.txt` (a missing space phoneme is healed in
+/// it). Every other file is another name of the cache's bytes where the
+/// system gives one, so nothing the engine does can change the hub cache.
+fn lay_out(
+    snapshot: &Path,
+    files: &[VoiceFile],
+    shared_espeak: Option<&Path>,
+    target: &Path,
 ) -> Result<()> {
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("create dir {}", parent.display()))?;
+    let raw_piper = files.iter().any(|file| file.name.ends_with(".onnx.json"));
+    let tokens = target.join("tokens.txt");
+    for file in files.iter().filter(|file| file.name != "tokens.txt") {
+        let written_later = file.name.ends_with(".onnx") && raw_piper;
+        place(&snapshot.join(&file.path), &target.join(&file.name), written_later)?;
     }
-    let url = format!("https://huggingface.co/{repo}/resolve/main/{rfilename}");
-    let mut resp = client
-        .get(&url)
-        .send()
-        .with_context(|| format!("GET {url}"))?
-        .error_for_status()
-        .with_context(|| format!("download {rfilename}"))?;
-    let mut file =
-        std::fs::File::create(dest).with_context(|| format!("create {}", dest.display()))?;
-    std::io::copy(&mut resp, &mut file).with_context(|| format!("write {}", dest.display()))?;
+    if let Some(shared) = shared_espeak {
+        place_directory(shared, &target.join(ESPEAK_DATA.trim_end_matches('/')))?;
+    }
+
+    // `tokens.txt` last: a voice is taken for prepared once it is there, so a
+    // preparation that stopped half-way is done again.
+    match files.iter().find(|file| file.name == "tokens.txt") {
+        Some(file) => place(&snapshot.join(&file.path), &tokens, true)?,
+        None => {
+            let onnx_json = find_file_with_ext(target, ".onnx.json")
+                .ok_or_else(|| anyhow!("no <voice>.onnx.json in {}", target.display()))?;
+            info!("[sherpa-onnx] generating tokens.txt from {}", onnx_json.display());
+            generate_tokens_from_piper_json(&onnx_json, &tokens)?;
+        }
+    }
     Ok(())
 }
 
-/// Sciaga pliki z HF i normalizuje katalog do formatu wymaganego przez
-/// `SherpaTtsEngine::load_model`. Wykonywane w `spawn_blocking` bo uzywamy
-/// `reqwest::blocking` (proste streaming IO bez async wariantu).
-///
-/// Pobieranie idzie przez `reqwest` (publiczne HF API + `resolve/main`), NIE
-/// przez hf-hub: hf-hub linkuje snapshot->blob `std::os::unix::fs::symlink`,
-/// a iOS sandbox zwraca na `symlink()` EPERM ("Operation not permitted") —
-/// pobranie padalo i mylacy bail "nie zawiera pliku .onnx" leciał mimo ze plik
-/// w repo jest. reqwest pisze plik wprost, bez symlinkow — dziala na iOS i wszedzie.
-fn download_and_prepare(repo: &str, target: &Path) -> Result<()> {
-    let client = hf_blocking_client()?;
-    let files = hf_list_files(&client, repo)?;
+/// One file of the cache under a name of the prepared directory: a copy
+/// where the engine writes it later, else a hard link (the cache's link is
+/// followed first, so the name is the blob's), and a copy where the system
+/// gives no link.
+fn place(from: &Path, to: &Path, written_later: bool) -> Result<()> {
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("create dir {}", parent.display()))?;
+    }
+    let blob = std::fs::canonicalize(from).with_context(|| format!("read {}", from.display()))?;
+    if to.exists() {
+        std::fs::remove_file(to).with_context(|| format!("replace {}", to.display()))?;
+    }
+    if !written_later && std::fs::hard_link(&blob, to).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(&blob, to)
+        .with_context(|| format!("copy {} -> {}", blob.display(), to.display()))?;
+    Ok(())
+}
 
-    // Wybieramy pojedynczy voice: alfabetycznie pierwszy `.onnx` w repo.
-    // Subdir tego pliku staje sie prefixem ktory zdejmujemy ze sciezek
-    // wszystkich kopiowanych plikow (placzymy strukture).
-    let mut onnx_candidates: Vec<&String> = files
-        .iter()
-        .filter(|f| f.ends_with(".onnx") && !f.starts_with('.'))
-        .collect();
-    onnx_candidates.sort();
-    let onnx_path = onnx_candidates
-        .first()
-        .ok_or_else(|| anyhow!("repo {} nie zawiera zadnego pliku .onnx", repo))?;
-    let voice_subdir: String = match onnx_path.rfind('/') {
-        Some(idx) => onnx_path[..=idx].to_string(),
-        None => String::new(),
-    };
-    // Stem wybranego voice bez ".onnx" (np. "pl_PL-jarvis_wg_glos-medium").
-    // W PLASKICH multi-voice repo (WitoldG: jarvis/justyna/meski/zenski w
-    // korzeniu, voice_subdir="") filtruje pliki .onnx/.onnx.json do JEDNEGO
-    // glosu — bez tego pobieralibysmy wszystkie cztery, a tokens.txt
-    // generowalby sie z losowego `.onnx.json` (objaw: wybrano jarvisa, tokeny
-    // z zenski). Pliki wspoldzielone (tokens.txt, lexicon, espeak) przechodza.
-    let voice_stem: String = onnx_path
-        .strip_suffix(".onnx")
-        .unwrap_or(onnx_path)
-        .to_string();
-    info!(
-        "[sherpa-onnx] wybrany voice: {} (subdir: '{}')",
-        onnx_path, voice_subdir
-    );
-
-    let mut got_onnx = false;
-    let mut got_tokens = false;
-    let mut got_onnx_json = false;
-
-    for fname in &files {
-        if fname.starts_with('.') {
-            continue;
-        }
-        // Akceptujemy tylko pliki z wybranego voice_subdir lub z korzenia
-        // (espeak-ng-data zawsze w korzeniu jesli istnieje).
-        let in_voice = voice_subdir.is_empty() || fname.starts_with(&voice_subdir);
-        let is_espeak = fname.starts_with("espeak-ng-data/");
-        if !in_voice && !is_espeak {
-            continue;
-        }
-
-        let rel = if !voice_subdir.is_empty() && fname.starts_with(&voice_subdir) {
-            &fname[voice_subdir.len()..]
-        } else {
-            fname.as_str()
-        };
-        if rel.is_empty() {
-            continue;
-        }
-
-        let is_required = rel == "tokens.txt"
-            || rel.ends_with(".onnx")
-            || rel.ends_with(".onnx.json")
-            || fname.starts_with("espeak-ng-data/")
-            || rel == "lexicon.txt"
-            || rel == "dict_dir/lexicon.txt";
-        if !is_required {
-            continue;
-        }
-
-        // Plaskie multi-voice repo: odrzuc .onnx/.onnx.json INNEGO glosu niz
-        // wybrany (voice_stem). Pliki wspoldzielone (tokens.txt, lexicon,
-        // espeak) nie sa voice-specyficzne — przechodza.
-        let is_voice_file = rel.ends_with(".onnx") || rel.ends_with(".onnx.json");
-        if voice_subdir.is_empty() && is_voice_file && !fname.starts_with(&voice_stem) {
-            continue;
-        }
-
-        // Splaszczamy: pliki z voice_subdir trafiaja do korzenia target,
-        // espeak-ng-data zachowuje swoja strukture katalogu. Pobieramy wprost
-        // do docelowej sciezki (reqwest, bez symlinkow hf-hub).
-        let dst_rel = if is_espeak { fname.as_str() } else { rel };
-        let dst = target.join(dst_rel);
-        if let Err(e) = hf_download_file(&client, repo, fname, &dst) {
-            info!("[sherpa-onnx] pomijam {}: {}", fname, e);
-            continue;
-        }
-
-        if rel.ends_with(".onnx") && !rel.ends_with(".onnx.json") {
-            got_onnx = true;
-        }
-        if rel == "tokens.txt" {
-            got_tokens = true;
-        }
-        if rel.ends_with(".onnx.json") {
-            got_onnx_json = true;
+/// A directory of the cache, file by file, under the prepared directory.
+fn place_directory(from: &Path, to: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(from).with_context(|| format!("read dir {}", from.display()))? {
+        let entry = entry?;
+        let (source, name) = (entry.path(), to.join(entry.file_name()));
+        if source.is_dir() {
+            place_directory(&source, &name)?;
+        } else if source.is_file() {
+            place(&source, &name, false)?;
         }
     }
-
-    if !got_onnx {
-        anyhow::bail!("repo {} nie zawiera pliku .onnx", repo);
-    }
-
-    // Brak tokens.txt: probujemy wyprodukowac z `<voice>.onnx.json` (raw Piper).
-    if !got_tokens {
-        if !got_onnx_json {
-            anyhow::bail!(
-                "repo {} nie ma tokens.txt ani <voice>.onnx.json — nie da sie zbudowac tokenow",
-                repo
-            );
-        }
-        let onnx_json = find_file_with_ext(target, ".onnx.json").ok_or_else(|| {
-            anyhow!(
-                "oczekiwano <voice>.onnx.json w {} po pobraniu",
-                target.display()
-            )
-        })?;
-        info!(
-            "[sherpa-onnx] generuje tokens.txt z {}",
-            onnx_json.display()
-        );
-        generate_tokens_from_piper_json(&onnx_json, &target.join("tokens.txt"))?;
-    }
-
-    // Brak espeak-ng-data: dokladamy z shared cache. Piper voices zawsze
-    // potrzebuja eSpeak phonemizera, wiec brak tego katalogu = brak dzwieku.
-    let espeak_local = target.join("espeak-ng-data");
-    if !espeak_local.is_dir() {
-        let shared = ensure_shared_espeak_data()?;
-        info!(
-            "[sherpa-onnx] kopiuje espeak-ng-data z shared cache do {}",
-            espeak_local.display()
-        );
-        copy_dir_recursive(&shared, &espeak_local).with_context(|| {
-            format!(
-                "kopiowanie espeak-ng-data z {} -> {}",
-                shared.display(),
-                espeak_local.display()
-            )
-        })?;
-    }
-
     Ok(())
 }
 
@@ -451,7 +370,12 @@ fn append_onnx_metadata(onnx_path: &Path, entries: &[(String, String)]) -> Resul
         // ModelProto.metadata_props = field 14 (length-delimited message)
         pb_len_field(&mut bytes, 14, &entry);
     }
-    std::fs::write(onnx_path, &bytes).with_context(|| format!("write {}", onnx_path.display()))?;
+    // Written beside the model and renamed over it: whole or unchanged, and
+    // never through another name of the same bytes.
+    let partial = onnx_path.with_extension("onnx.partial");
+    std::fs::write(&partial, &bytes)
+        .and_then(|()| std::fs::rename(&partial, onnx_path))
+        .with_context(|| format!("write {}", onnx_path.display()))?;
     Ok(())
 }
 
@@ -478,72 +402,6 @@ fn pb_len_field(buf: &mut Vec<u8>, field: u64, data: &[u8]) {
     pb_varint(buf, (field << 3) | 2);
     pb_varint(buf, data.len() as u64);
     buf.extend_from_slice(data);
-}
-
-/// Pobiera (raz, idempotentnie) `espeak-ng-data/` ze znanego sherpa-compatible
-/// repo i zwraca sciezke do lokalnego shared cache. Kolejne wywolania zwracaja
-/// istniejacy katalog bez ruchu sieciowego.
-fn ensure_shared_espeak_data() -> Result<PathBuf> {
-    let shared_root = sherpa_cache_dir().join("_shared");
-    let shared = shared_root.join("espeak-ng-data");
-    if shared.is_dir()
-        && shared
-            .read_dir()
-            .map(|mut it| it.next().is_some())
-            .unwrap_or(false)
-    {
-        return Ok(shared);
-    }
-    std::fs::create_dir_all(&shared_root).ok();
-    info!(
-        "[sherpa-onnx] pobieranie shared espeak-ng-data z {}",
-        ESPEAK_FALLBACK_REPO
-    );
-
-    // reqwest zamiast hf-hub — symlinki hf-hub padaja EPERM na iOS (patrz
-    // `download_and_prepare`).
-    let client = hf_blocking_client()?;
-    let files = hf_list_files(&client, ESPEAK_FALLBACK_REPO)?;
-
-    let mut copied_any = false;
-    for fname in files {
-        if !fname.starts_with("espeak-ng-data/") {
-            continue;
-        }
-        let dst = shared_root.join(&fname);
-        if let Err(e) = hf_download_file(&client, ESPEAK_FALLBACK_REPO, &fname, &dst) {
-            info!("[sherpa-onnx] pomijam shared {}: {}", fname, e);
-            continue;
-        }
-        copied_any = true;
-    }
-    if !copied_any {
-        anyhow::bail!(
-            "shared repo {} nie zawiera espeak-ng-data/",
-            ESPEAK_FALLBACK_REPO
-        );
-    }
-    Ok(shared)
-}
-
-/// Plytka rekurencyjna kopia katalogu plik-po-pliku. Wystarczajaca dla
-/// `espeak-ng-data/` (~kilka tysiecy malych plikow). Symlinki nie dzialaja
-/// na Windows bez admin'a, wiec robimy fizyczna kopie.
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
-    std::fs::create_dir_all(dst).with_context(|| format!("create dir {}", dst.display()))?;
-    for entry in std::fs::read_dir(src).with_context(|| format!("read dir {}", src.display()))? {
-        let entry = entry?;
-        let from = entry.path();
-        let to = dst.join(entry.file_name());
-        let ft = entry.file_type()?;
-        if ft.is_dir() {
-            copy_dir_recursive(&from, &to)?;
-        } else if ft.is_file() {
-            std::fs::copy(&from, &to)
-                .with_context(|| format!("copy {} -> {}", from.display(), to.display()))?;
-        }
-    }
-    Ok(())
 }
 
 /// Instancja `SherpaOnnxOfflineTts` z modelem VITS. Konfiguracje C budujemy od
@@ -829,6 +687,172 @@ mod tests {
         assert!(pick_onnx_for_voice(dir.path(), None).is_some());
         // Hint bez dopasowania → tez fallback na pierwszy (single-voice repo).
         assert!(pick_onnx_for_voice(dir.path(), Some("nieistniejacy-voice")).is_some());
+    }
+
+    fn names(files: &[VoiceFile]) -> Vec<(&str, &str)> {
+        files
+            .iter()
+            .map(|file| (file.path.as_str(), file.name.as_str()))
+            .collect()
+    }
+
+    /// **One voice of a repository**: a bundle whole, the first voice of a
+    /// directory flattened, and of voices side by side only the first one's
+    /// model and configuration with what they share.
+    #[test]
+    fn one_voice_is_chosen_of_a_repositorys_paths() {
+        let listed = |paths: &[&str]| paths.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        let bundle = listed(&[
+            ".gitattributes",
+            "README.md",
+            "en_US-amy-medium.onnx",
+            "espeak-ng-data/phontab",
+            "espeak-ng-data/lang/en",
+            "tokens.txt",
+        ]);
+        assert_eq!(
+            names(&voice_files("o/bundle", &bundle).unwrap()),
+            [
+                ("en_US-amy-medium.onnx", "en_US-amy-medium.onnx"),
+                ("espeak-ng-data/phontab", "espeak-ng-data/phontab"),
+                ("espeak-ng-data/lang/en", "espeak-ng-data/lang/en"),
+                ("tokens.txt", "tokens.txt"),
+            ]
+        );
+
+        let in_directories = listed(&[
+            "pl/b/b.onnx",
+            "pl/b/b.onnx.json",
+            "pl/a/a.onnx",
+            "pl/a/a.onnx.json",
+            "pl/a/MODEL_CARD",
+            "espeak-ng-data/phontab",
+        ]);
+        assert_eq!(
+            names(&voice_files("o/dirs", &in_directories).unwrap()),
+            [
+                ("pl/a/a.onnx", "a.onnx"),
+                ("pl/a/a.onnx.json", "a.onnx.json"),
+                ("espeak-ng-data/phontab", "espeak-ng-data/phontab"),
+            ]
+        );
+
+        let side_by_side = listed(&[
+            "pl_PL-zenski.onnx",
+            "pl_PL-zenski.onnx.json",
+            "pl_PL-jarvis.onnx",
+            "pl_PL-jarvis.onnx.json",
+            "lexicon.txt",
+        ]);
+        assert_eq!(
+            names(&voice_files("o/flat", &side_by_side).unwrap()),
+            [
+                ("pl_PL-jarvis.onnx", "pl_PL-jarvis.onnx"),
+                ("pl_PL-jarvis.onnx.json", "pl_PL-jarvis.onnx.json"),
+                ("lexicon.txt", "lexicon.txt"),
+            ]
+        );
+
+        assert!(voice_files("o/none", &listed(&["README.md"])).is_err());
+        assert!(voice_files("o/no-tokens", &listed(&["a.onnx"])).is_err());
+    }
+
+    /// **Preparing a voice never changes the hub cache.** A raw Piper voice's
+    /// model and `tokens.txt` are copies (the engine writes them); the rest
+    /// is another name of the cache's bytes. Fails if the model is linked:
+    /// the metadata would be appended to the blob.
+    #[cfg(unix)]
+    #[test]
+    fn a_prepared_voice_leaves_the_cache_as_it_was() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let blobs = dir.path().join("blobs");
+        let snapshot = dir.path().join("snapshots/commit");
+        std::fs::create_dir_all(&blobs).unwrap();
+        std::fs::create_dir_all(snapshot.join("espeak-ng-data")).unwrap();
+        let config = br#"{"audio":{"sample_rate":22050},"espeak":{"voice":"pl"},
+            "num_speakers":1,"phoneme_id_map":{"_":[0],"a":[1]," ":[2]}}"#;
+        let held: [(&str, &str, &[u8]); 3] = [
+            ("v.onnx", "b1", b"onnx-bytes"),
+            ("v.onnx.json", "b2", config),
+            ("espeak-ng-data/phontab", "b3", b"phontab"),
+        ];
+        let mut files = Vec::new();
+        for (path, blob, bytes) in held {
+            std::fs::write(blobs.join(blob), bytes).unwrap();
+            std::os::unix::fs::symlink(blobs.join(blob), snapshot.join(path)).unwrap();
+            files.push(VoiceFile {
+                path: path.to_string(),
+                name: path.to_string(),
+            });
+        }
+        let target = dir.path().join("prepared");
+        lay_out(&snapshot, &files, None, &target).unwrap();
+        ensure_piper_onnx_metadata(&target).unwrap();
+
+        assert_eq!(std::fs::read(blobs.join("b1")).unwrap(), b"onnx-bytes");
+        let prepared = std::fs::read(target.join("v.onnx")).unwrap();
+        assert!(prepared.starts_with(b"onnx-bytes") && prepared.len() > 10);
+        assert!(target.join("tokens.txt").is_file());
+        let inode = |path: std::path::PathBuf| std::fs::metadata(path).unwrap().ino();
+        assert_eq!(
+            inode(target.join("espeak-ng-data/phontab")),
+            inode(blobs.join("b3")),
+            "the eSpeak data is the cache's own bytes"
+        );
+        assert_ne!(inode(target.join("v.onnx")), inode(blobs.join("b1")));
+    }
+
+    /// **The embedded voices speak from the node's hub cache**: a sherpa
+    /// bundle and a raw Piper voice. The repository's files lie in the hub's
+    /// layout, the prepared voice under the models root, and every large
+    /// blob still holds the bytes its name says after the engine prepared
+    /// and loaded the voice.
+    #[tokio::test]
+    #[ignore = "needs the network (about 200 MB from the hub)"]
+    async fn the_embedded_voices_speak_from_the_nodes_hub_cache() {
+        let root = crate::paths::TestModelsRoot::new();
+        for repo in [
+            "csukuangfj/vits-piper-pl_PL-gosia-medium",
+            "WitoldG/polish_piper_models",
+        ] {
+            let dir = prepare_model(repo).await.unwrap();
+            assert!(dir.starts_with(root.dir.path().join("sherpa-onnx")), "{dir:?}");
+            let mut engine = SherpaTtsEngine::new();
+            engine.load_model(&dir).unwrap();
+            let spoken = engine
+                .synthesize(SynthesizeParams {
+                    text: "Dzisiaj rano spadł pierwszy śnieg i całe miasto zrobiło się białe."
+                        .to_string(),
+                    language: Some("pl".to_string()),
+                    ..Default::default()
+                })
+                .unwrap();
+            println!(
+                "LIVE_SHERPA {repo}: {} samples at {} Hz",
+                spoken.samples.len(),
+                spoken.sample_rate
+            );
+            assert!(spoken.samples.len() > spoken.sample_rate as usize);
+
+            let cached = root
+                .dir
+                .path()
+                .join(format!("models--{}", repo.replace('/', "--")));
+            assert!(cached.join("refs/main").is_file());
+            let mut large = 0;
+            for blob in std::fs::read_dir(cached.join("blobs")).unwrap().flatten() {
+                let name = blob.file_name().to_string_lossy().into_owned();
+                if name.len() == 64 {
+                    large += 1;
+                    let bytes = crate::hub::model_store::sha256_of(&blob.path()).unwrap();
+                    assert_eq!(bytes, name, "{repo}: a blob the engine changed");
+                }
+            }
+            assert!(large > 0, "{repo}: the model is a large file");
+            // prepared once: the second answer needs no hub
+            assert_eq!(prepare_model(repo).await.unwrap(), dir);
+        }
     }
 
     #[test]

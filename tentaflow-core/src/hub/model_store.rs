@@ -144,11 +144,6 @@ impl ModelStore {
         if !valid_hf_relative_path(model_id) {
             return Err(format!("invalid model repository '{model_id}'"));
         }
-        // Short requests to the API: a 30 s timeout is enough.
-        let api_client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .map_err(|e| format!("HTTP client error: {e}"))?;
         // Files may be many GB: no overall timeout, only a connect timeout so
         // a dead connection does not hang the deploy.
         let download_client = reqwest::Client::builder()
@@ -156,41 +151,18 @@ impl ModelStore {
             .build()
             .map_err(|e| format!("Download client error: {e}"))?;
 
-        let url = format!(
-            "{}/api/models/{}/revision/main?blobs=true",
-            self.endpoint, model_id
-        );
-        let mut request = api_client.get(&url).header("User-Agent", USER_AGENT);
-        if let Some(token) = hf_token {
-            request = request.header("Authorization", format!("Bearer {token}"));
-        }
         // A hub that does not answer (no network, a busy or failing server)
         // is no reason to refuse what the cache holds: a node starts its
         // engines without the network. A hub that answers "no" is believed.
-        let response = match request.send().await {
-            Ok(response) => response,
-            Err(e) => {
+        let revision = match self.revision(model_id, hf_token).await {
+            Ok(revision) => revision,
+            Err(Unanswered::Silent(why)) => {
                 return self
-                    .held(model_id, &selection)
-                    .ok_or_else(|| format!("HF revision request failed: {e}"));
+                    .held_without_the_hub(model_id, &selection)
+                    .ok_or(why);
             }
+            Err(Unanswered::Refused(why)) => return Err(why),
         };
-        let status = response.status();
-        if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return self
-                .held(model_id, &selection)
-                .ok_or_else(|| format!("HF API returned {status}"));
-        }
-        if !status.is_success() {
-            return Err(format!("HF API returned {status}"));
-        }
-        let revision: Revision = response
-            .json()
-            .await
-            .map_err(|e| format!("HF revision parse error: {e}"))?;
-        if revision.sha.len() != 40 || !is_hex(&revision.sha) {
-            return Err(format!("HF API named no commit for {model_id}"));
-        }
 
         let listed: Vec<&str> = revision
             .siblings
@@ -247,13 +219,97 @@ impl ModelStore {
         Ok(answer(&snapshot, &selection, &chosen[0].rfilename))
     }
 
-    /// **What the cache holds of a selection, asked when the hub does not
-    /// answer**: the snapshot `refs/main` names, where the selection finds
-    /// its files in it (every part of a split GGUF). A selection of named
-    /// files is proved by the files; a directory is believed where it holds
-    /// a file, and its engine names what it lacks. "Every file of the
-    /// repository" is the hub's to list, so it is not answered here: the
-    /// snapshot may hold a narrower selection of the same commit.
+    /// **The paths of a repository's `main`**, as the hub lists them: what
+    /// an engine reads to choose its files before it asks for them.
+    pub async fn listing(
+        &self,
+        model_id: &str,
+        hf_token: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        if !valid_hf_relative_path(model_id) {
+            return Err(format!("invalid model repository '{model_id}'"));
+        }
+        match self.revision(model_id, hf_token).await {
+            Ok(revision) => Ok(revision
+                .siblings
+                .into_iter()
+                .map(|sibling| sibling.rfilename)
+                .collect()),
+            Err(Unanswered::Silent(why) | Unanswered::Refused(why)) => Err(why),
+        }
+    }
+
+    /// The commit of a repository's `main` and its files, asked of the hub.
+    async fn revision(
+        &self,
+        model_id: &str,
+        hf_token: Option<&str>,
+    ) -> Result<Revision, Unanswered> {
+        use Unanswered::{Refused, Silent};
+        // A short request: a 30 s timeout is enough.
+        let api_client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|e| Refused(format!("HTTP client error: {e}")))?;
+        let url = format!(
+            "{}/api/models/{}/revision/main?blobs=true",
+            self.endpoint, model_id
+        );
+        let mut request = api_client.get(&url).header("User-Agent", USER_AGENT);
+        if let Some(token) = hf_token {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|e| Silent(format!("HF revision request failed: {e}")))?;
+        let status = response.status();
+        if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(Silent(format!("HF API returned {status}")));
+        }
+        if !status.is_success() {
+            return Err(Refused(format!("HF API returned {status}")));
+        }
+        let revision: Revision = response
+            .json()
+            .await
+            .map_err(|e| Refused(format!("HF revision parse error: {e}")))?;
+        if revision.sha.len() != 40 || !is_hex(&revision.sha) {
+            return Err(Refused(format!("HF API named no commit for {model_id}")));
+        }
+        Ok(revision)
+    }
+
+    /// **A file of a repository the cache holds**, asked without the
+    /// network: `None` until a download has brought it.
+    pub fn held_file(&self, model_id: &str, path: &str) -> Option<PathBuf> {
+        let named = ModelDownloadSelection::Files(vec![path.to_string()]);
+        Some(self.held(model_id, &named)?.join(path))
+    }
+
+    /// The cache's answer to a download the hub did not answer, said in the
+    /// log.
+    fn held_without_the_hub(
+        &self,
+        model_id: &str,
+        selection: &ModelDownloadSelection,
+    ) -> Option<PathBuf> {
+        let held = self.held(model_id, selection)?;
+        warn!(
+            model_id = %model_id,
+            path = %held.display(),
+            "the hub does not answer; the model is taken from the cache"
+        );
+        Some(held)
+    }
+
+    /// **What the cache holds of a selection**: the snapshot `refs/main`
+    /// names, where the selection finds its files in it (every part of a
+    /// split GGUF). A selection of named files is proved by the files; a
+    /// directory is believed where it holds a file, and its engine names
+    /// what it lacks. "Every file of the repository" is the hub's to list,
+    /// so it is not answered here: the snapshot may hold a narrower
+    /// selection of the same commit.
     fn held(&self, model_id: &str, selection: &ModelDownloadSelection) -> Option<PathBuf> {
         if matches!(selection, ModelDownloadSelection::All) {
             return None;
@@ -275,13 +331,15 @@ impl ModelStore {
                 return None;
             }
         }
-        warn!(
-            model_id = %model_id,
-            path = %snapshot.display(),
-            "the hub does not answer; the model is taken from the cache"
-        );
         Some(answer(&snapshot, selection, chosen[0]))
     }
+}
+
+/// Why the hub named no revision: it did not answer (no network, a busy or
+/// failing server), or it answered and what it said is the answer.
+enum Unanswered {
+    Silent(String),
+    Refused(String),
 }
 
 /// Where a selection's files are: the file of a GGUF selection, the snapshot
@@ -611,7 +669,7 @@ async fn fetch_blob(
     std::fs::rename(&partial, blob).map_err(|e| format!("Cannot place {file_name}: {e}"))
 }
 
-fn sha256_of(path: &Path) -> std::io::Result<String> {
+pub(crate) fn sha256_of(path: &Path) -> std::io::Result<String> {
     use std::io::Read;
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
@@ -1161,6 +1219,26 @@ mod tests {
         };
         let snapshot = fetch(&store, files(&["config.json"])).await.unwrap();
         let split = fetch(&store, quantization("Q4_K_M")).await.unwrap();
+        assert_eq!(
+            store.listing("org/name", None).await.unwrap(),
+            [
+                "config.json",
+                "1_Pooling/config.json",
+                "model-Q4_K_M-00001-of-00002.gguf",
+                "model-Q4_K_M-00002-of-00002.gguf",
+                "model-Q8_0.gguf",
+                "README.md"
+            ]
+        );
+        // what is held is named without a request
+        let asked = server.received_requests().await.unwrap().len();
+        assert_eq!(
+            store.held_file("org/name", "config.json"),
+            Some(snapshot.join("config.json"))
+        );
+        assert_eq!(store.held_file("org/name", "1_Pooling/config.json"), None);
+        assert_eq!(store.held_file("org/other", "config.json"), None);
+        assert_eq!(server.received_requests().await.unwrap().len(), asked);
 
         // a busy hub, then no hub at all
         let busy = MockServer::start().await;

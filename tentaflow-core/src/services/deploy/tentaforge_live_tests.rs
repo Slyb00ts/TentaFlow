@@ -388,6 +388,63 @@ async fn whisper_cpp_in_a_container_and_the_tentaforge_tile_serve_one_file() {
     }
 }
 
+/// **llama.cpp's container serves the GGUF of the node's hub cache.** The
+/// Core fetches the quantization the preset names and the container is handed
+/// its mounted path; it answers a chat, and the file is the models root's
+/// owner's.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker with an NVIDIA card and the network"]
+async fn llama_cpp_in_a_container_serves_the_gguf_of_the_hub_cache() {
+    use std::os::unix::fs::MetadataExt;
+    let models = tempfile::tempdir().unwrap();
+    let tile = LiveTile::deploy_by(
+        DeployMethod::Docker,
+        "llama-cpp",
+        "qwen3-5-0-8b-q4",
+        Some(models.path()),
+        serde_json::json!({}),
+    )
+    .await;
+    let request: crate::api::openai::types::ChatCompletionRequest =
+        serde_json::from_value(serde_json::json!({
+            "model": tile.model,
+            "messages": [{ "role": "user", "content": "Answer with one word: the capital of France." }],
+            "max_tokens": 64,
+            "temperature": 0.0,
+        }))
+        .unwrap();
+    let answer = tile.client.chat_completion(request).await;
+    tile.stop().await;
+
+    let answer = answer.expect("llama.cpp answers");
+    let text = serde_json::to_string(&answer.choices).unwrap();
+    println!("LIVE_LLAMA_CPP {text}");
+    assert!(text.contains("Paris"), "{text}");
+
+    let snapshots = models
+        .path()
+        .join("models--unsloth--Qwen3.5-0.8B-GGUF/snapshots");
+    let commit = std::fs::read_dir(&snapshots)
+        .expect("the Core fetched the GGUF into the hub's layout")
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let ggufs: Vec<std::path::PathBuf> = std::fs::read_dir(&commit)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "gguf"))
+        .collect();
+    println!("LIVE_LLAMA_CPP_FILE {}", ggufs[0].display());
+    assert_eq!(ggufs.len(), 1, "one quantization");
+    assert_eq!(
+        std::fs::metadata(&ggufs[0]).unwrap().uid(),
+        std::fs::metadata(models.path()).unwrap().uid()
+    );
+}
+
 /// The Qwen tile on a machine with an RDNA4 card: the deploy, a chat through
 /// the seeded handle, and the stop. The request carries fields the engine
 /// refuses by name, so an answer proves they were dropped.
