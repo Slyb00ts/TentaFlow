@@ -29,8 +29,9 @@ bundle_path = "image-gen/python/comfyui"
 [[model_preset]]
 id = "sd-1-5"
 display_name = "Stable Diffusion 1.5"
-# Publiczne, niezbramkowane archiwum SD1.5 (oryginalne runwayml/ zostalo usuniete z HF).
-# checkpoint_file to plik pobierany na host i montowany w models/checkpoints kontenera.
+# The public, ungated archive of SD 1.5 (the original runwayml/ repository left the hub).
+# checkpoint_file is the file the Core fetches into the node's hub cache; the
+# container names it in ComfyUI's models/checkpoints.
 repo = "Comfy-Org/stable-diffusion-v1-5-archive"
 checkpoint_file = "v1-5-pruned-emaonly-fp16.safetensors"
 recommended = true

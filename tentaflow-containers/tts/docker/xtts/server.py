@@ -1,8 +1,11 @@
-"""FastAPI wrapper XTTS v2 — kopiowany do venv przy bootstrapie bundla i uzywany
-   tez w kontenerze Docker (ten sam kod). Wystawia OpenAI-zgodny endpoint
-   /v1/audio/speech (Core gada przez backend client POST {base}/v1/audio/speech
-   z JSON {input, voice, language, speed}). `voice` mapuje sie na wbudowanego
-   mowce XTTS v2 (model jest wielomowcowy); pusty/nieznany -> domyslny mowca."""
+"""FastAPI wrapper of XTTS v2: copied into the venv when the bundle is set up
+   and used in the Docker container too (the same code). It serves the OpenAI
+   endpoint /v1/audio/speech (the Core posts JSON {input, voice, language,
+   speed}). `voice` names one of XTTS v2's built-in speakers; an empty or
+   unknown one takes the first speaker.
+
+   The model's files lie in the hub cache at the node's models root (HF_HOME
+   on both roads), fetched before the server answers on its port."""
 
 import os
 import tempfile
@@ -17,9 +20,13 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 from typing import Optional
+from huggingface_hub import snapshot_download
 from TTS.api import TTS
 
-MODEL = os.environ.get("XTTS_MODEL", "tts_models/multilingual/multi-dataset/xtts_v2")
+# The tile's repository (MODEL) and the files XTTS loads of it.
+MODEL = os.environ.get("MODEL") or "coqui/XTTS-v2"
+MODEL_FILES = ["config.json", "model.pth", "vocab.json", "speakers_xtts.pth"]
+MODEL_DIR = snapshot_download(MODEL, allow_patterns=MODEL_FILES)
 DEVICE = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
 
 app = FastAPI(title="xtts-v2 TTS")
@@ -29,7 +36,10 @@ _tts = None
 def get_tts():
     global _tts
     if _tts is None:
-        _tts = TTS(MODEL).to(DEVICE)
+        _tts = TTS(
+            model_path=MODEL_DIR,
+            config_path=os.path.join(MODEL_DIR, "config.json"),
+        ).to(DEVICE)
     return _tts
 
 

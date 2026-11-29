@@ -35,42 +35,42 @@ feature_flag = "inference-llamacpp"
 [deploy.docker.arch_variants.cuda.build_args]
 LLAMA_BUILDER_IMAGE = "nvidia/cuda:13.0.3-devel-ubuntu24.04"
 LLAMA_RUNTIME_IMAGE = "nvidia/cuda:13.0.3-runtime-ubuntu24.04"
-LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real"
+LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined"
 
 [deploy.docker.arch_variants.cuda-turing.build_args]
 LLAMA_BUILDER_IMAGE = "nvidia/cuda:13.0.3-devel-ubuntu24.04"
 LLAMA_RUNTIME_IMAGE = "nvidia/cuda:13.0.3-runtime-ubuntu24.04"
-LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real"
+LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined"
 
 [deploy.docker.arch_variants.cuda-volta.build_args]
 LLAMA_BUILDER_IMAGE = "nvidia/cuda:13.0.3-devel-ubuntu24.04"
 LLAMA_RUNTIME_IMAGE = "nvidia/cuda:13.0.3-runtime-ubuntu24.04"
-LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real"
+LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined"
 
 [deploy.docker.arch_variants.cuda-ampere.build_args]
 LLAMA_BUILDER_IMAGE = "nvidia/cuda:13.0.3-devel-ubuntu24.04"
 LLAMA_RUNTIME_IMAGE = "nvidia/cuda:13.0.3-runtime-ubuntu24.04"
-LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real"
+LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined"
 
 [deploy.docker.arch_variants.cuda-ada.build_args]
 LLAMA_BUILDER_IMAGE = "nvidia/cuda:13.0.3-devel-ubuntu24.04"
 LLAMA_RUNTIME_IMAGE = "nvidia/cuda:13.0.3-runtime-ubuntu24.04"
-LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real"
+LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined"
 
 [deploy.docker.arch_variants.cuda-hopper.build_args]
 LLAMA_BUILDER_IMAGE = "nvidia/cuda:13.0.3-devel-ubuntu24.04"
 LLAMA_RUNTIME_IMAGE = "nvidia/cuda:13.0.3-runtime-ubuntu24.04"
-LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real"
+LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined"
 
 [deploy.docker.arch_variants.cuda-blackwell.build_args]
 LLAMA_BUILDER_IMAGE = "nvidia/cuda:13.0.3-devel-ubuntu24.04"
 LLAMA_RUNTIME_IMAGE = "nvidia/cuda:13.0.3-runtime-ubuntu24.04"
-LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real"
+LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined"
 
 [deploy.docker.arch_variants.cuda-spark.build_args]
 LLAMA_BUILDER_IMAGE = "nvidia/cuda:13.0.3-devel-ubuntu24.04"
 LLAMA_RUNTIME_IMAGE = "nvidia/cuda:13.0.3-runtime-ubuntu24.04"
-LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real"
+LLAMA_CMAKE_FLAGS = "-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=75-real;80-real;86-real;89-real;90-real;100-real;103-real;120-real;121-real -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined"
 
 [deploy.docker.arch_variants.rocm.build_args]
 LLAMA_CMAKE_FLAGS = "-DGGML_VULKAN=ON -DGGML_NATIVE=OFF"

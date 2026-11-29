@@ -1937,70 +1937,32 @@ impl DeployStrategy for DockerDeploy {
         // bind-mounted read-only; the image never carries them.
         binds.extend(super::required_assets::container_binds(&self.manifest)?);
 
-        // ComfyUI nie pobiera wag sam: bez checkpointu w `models/checkpoints`
-        // kazda generacja konczy sie `ckpt_name not in []`. Sciagamy plik
-        // presetu na host (idempotentnie) PRZED startem kontenera i montujemy
-        // katalog do `models/checkpoints`, zeby `/object_info` widzial go od
-        // razu po wstaniu kontenera.
+        // ComfyUI fetches no weights itself: without a checkpoint every
+        // generation ends in `ckpt_name not in []`. The preset's file is
+        // fetched here into the node's hub cache and named in
+        // `CHECKPOINT_PATH`; the entrypoint names it in ComfyUI's own
+        // checkpoints directory.
         if self.manifest.engine.id == "comfyui" {
-            if let Some(preset) = super::resolve_selected_preset(&self.manifest, &self.user_config)
-            {
-                if let Some(file) = preset
-                    .checkpoint_file
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    let ckpt_dir = crate::paths::image_gen_checkpoints_dir();
-                    std::fs::create_dir_all(&ckpt_dir).map_err(|e| {
-                        DeployError::Manifest(format!(
-                            "create checkpoints dir {}: {e}",
-                            ckpt_dir.display()
-                        ))
-                    })?;
-                    let dest = ckpt_dir.join(file);
-                    let url = format!(
-                        "https://huggingface.co/{}/resolve/main/{}",
-                        preset.repo, file
-                    );
-                    if let Some(s) = &self.log_sink {
-                        s.info(&format!(
-                            "[docker] comfyui checkpoint: ensuring {file} (repo={})",
-                            preset.repo
-                        ));
-                    }
-                    let sink = self.log_sink.clone();
-                    let label = file.to_string();
-                    let progress: Option<crate::services::model_download::ProgressFn> =
-                        sink.map(|s| {
-                            let label = label.clone();
-                            Box::new(move |done: u64, total: u64, _l: &str| {
-                                let pct = if total > 0 {
-                                    (done as f64 / total as f64 * 100.0) as u64
-                                } else {
-                                    0
-                                };
-                                s.info(&format!(
-                                    "[docker] checkpoint {label}: {} / {} MB ({pct}%)",
-                                    done / 1_048_576,
-                                    total / 1_048_576
-                                ));
-                            })
-                                as Box<dyn Fn(u64, u64, &str) + Send + Sync>
-                        });
-                    crate::services::model_download::download_with_progress(
-                        &url, &dest, file, progress,
+            let preset = super::resolve_selected_preset(&self.manifest, &self.user_config);
+            let file = preset.as_ref().and_then(|preset| {
+                let file = preset.checkpoint_file.as_deref()?.trim();
+                (!file.is_empty()).then(|| (preset.repo.clone(), file.to_string()))
+            });
+            if let Some((repo, file)) = file {
+                let snapshot = crate::hub::model_store::ModelStore::shared()
+                    .fetch_to_log(
+                        &repo,
+                        self.hf_token.as_deref(),
+                        crate::hub::model_store::ModelDownloadSelection::Files(vec![file.clone()]),
+                        self.log_sink.as_ref(),
+                        "docker",
                     )
                     .await
-                    .map_err(|e| {
-                        DeployError::Manifest(format!("download comfyui checkpoint {file}: {e}"))
-                    })?;
-                    binds.push((
-                        ckpt_dir,
-                        crate::paths::COMFYUI_CHECKPOINTS_PATH.to_string(),
-                        false,
-                    ));
-                }
+                    .map_err(|e| DeployError::Manifest(format!("download {repo}/{file}: {e}")))?;
+                env.insert(
+                    "CHECKPOINT_PATH".into(),
+                    path_in_the_container(&snapshot.join(&file))?,
+                );
             }
         }
 

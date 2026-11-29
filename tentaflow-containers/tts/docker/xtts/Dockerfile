@@ -21,7 +21,7 @@ RUN pip install --no-cache-dir --upgrade pip wheel \
       --index-url https://download.pytorch.org/whl/cu130 \
  && pip install --no-cache-dir torchcodec \
  && pip install --no-cache-dir \
-      "coqui-tts==0.27.4" \
+      "coqui-tts==0.27.4" six \
       fastapi uvicorn \
  && pip install --no-cache-dir \
       "transformers==4.55.4" "tokenizers==0.21.4" "huggingface-hub==0.34.4"

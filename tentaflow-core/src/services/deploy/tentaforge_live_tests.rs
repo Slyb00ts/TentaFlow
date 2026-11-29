@@ -445,6 +445,106 @@ async fn llama_cpp_in_a_container_serves_the_gguf_of_the_hub_cache() {
     );
 }
 
+/// The one snapshot of a repository under a models root, and that the file
+/// named in it is the root's owner's.
+#[cfg(target_os = "linux")]
+fn the_owners_file_in_the_hub_cache(
+    models: &std::path::Path,
+    repository: &str,
+    file: &str,
+) -> std::path::PathBuf {
+    use std::os::unix::fs::MetadataExt;
+    let snapshots = models.join(repository).join("snapshots");
+    let commit = std::fs::read_dir(&snapshots)
+        .unwrap_or_else(|missing| panic!("{}: {missing}", snapshots.display()))
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let held = commit.join(file);
+    assert_eq!(
+        std::fs::metadata(&held).unwrap().uid(),
+        std::fs::metadata(models).unwrap().uid(),
+        "{}",
+        held.display()
+    );
+    held
+}
+
+/// **XTTS speaks from the node's hub cache.** Its server fetches the model's
+/// files through the hub's own library into the models root before it answers
+/// on its port, where a recreated container and the native road find them.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker and the network"]
+async fn xtts_in_a_container_speaks_from_the_hub_cache() {
+    let models = tempfile::tempdir().unwrap();
+    let tile = LiveTile::deploy_by(
+        DeployMethod::Docker,
+        "xtts",
+        "xtts-v2",
+        Some(models.path()),
+        serde_json::json!({}),
+    )
+    .await;
+    // The files are there once the tile is ready, before any request.
+    let held =
+        the_owners_file_in_the_hub_cache(models.path(), "models--coqui--XTTS-v2", "model.pth");
+    let request: crate::api::openai::types::TTSRequest =
+        serde_json::from_value(serde_json::json!({
+            "model": tile.model,
+            "input": "The quick brown fox jumps over the lazy dog.",
+            "voice": "alloy",
+            "response_format": "wav",
+            "language": "en",
+        }))
+        .unwrap();
+    let audio = tile.client.audio_speech(&request).await;
+    tile.stop().await;
+
+    let audio = audio.expect("XTTS answers");
+    println!("LIVE_XTTS {} bytes of audio", audio.len());
+    println!("LIVE_XTTS_FILE {}", held.display());
+    assert!(audio.starts_with(b"RIFF") && audio.len() > 40_000);
+}
+
+/// **ComfyUI lists the checkpoint of the node's hub cache.** The Core fetches
+/// the preset's file and the container names it in ComfyUI's own directory.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker with an NVIDIA card and the network"]
+async fn comfyui_in_a_container_lists_the_checkpoint_of_the_hub_cache() {
+    let models = tempfile::tempdir().unwrap();
+    let tile = LiveTile::deploy_by(
+        DeployMethod::Docker,
+        "comfyui",
+        "sd-1-5",
+        Some(models.path()),
+        serde_json::json!({}),
+    )
+    .await;
+    let asked = reqwest::Client::new()
+        .get(format!("{}/object_info/CheckpointLoaderSimple", tile.client.url()))
+        .send()
+        .await;
+    let listed = match asked {
+        Ok(response) => response.text().await,
+        Err(refused) => Err(refused),
+    };
+    tile.stop().await;
+
+    let file = "v1-5-pruned-emaonly-fp16.safetensors";
+    let listed = listed.expect("ComfyUI answers");
+    assert!(listed.contains(file), "{listed}");
+    let held = the_owners_file_in_the_hub_cache(
+        models.path(),
+        "models--Comfy-Org--stable-diffusion-v1-5-archive",
+        file,
+    );
+    println!("LIVE_COMFYUI_FILE {}", held.display());
+    assert!(!models.path().join("image-gen").exists());
+}
+
 /// **An Ollama tile has its model when it is ready, and keeps it.** Ollama's
 /// models come from Ollama's registry, so they lie in Ollama's store under
 /// the node's models root, the models root's owner's, and a second container

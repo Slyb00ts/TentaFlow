@@ -606,11 +606,11 @@ async fn fetch_blob(
             .size
             .or_else(|| response.content_length().map(|rest| rest + have))
             .unwrap_or(0);
-        let mut file = tokio::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .append(resumed)
-            .truncate(!resumed)
+        let mut options = tokio::fs::OpenOptions::new();
+        options.create(true).write(true).append(resumed).truncate(!resumed);
+        #[cfg(unix)]
+        options.mode(OWNER_ALONE_WRITES);
+        let mut file = options
             .open(&partial)
             .await
             .map_err(|e| format!("Cannot open {}: {e}", partial.display()))?;
@@ -653,6 +653,7 @@ async fn fetch_blob(
             ));
         }
     }
+    owner_alone_writes(&partial).map_err(|e| format!("Cannot close {file_name}: {e}"))?;
     if let Some(large) = &sibling.lfs {
         let hashed = partial.clone();
         let digest = tokio::task::spawn_blocking(move || sha256_of(&hashed))
@@ -667,6 +668,31 @@ async fn fetch_blob(
         }
     }
     std::fs::rename(&partial, blob).map_err(|e| format!("Cannot place {file_name}: {e}"))
+}
+
+/// The mode of a blob. A system whose users have a group each creates files
+/// their group may write; an engine that takes a blob as one more name of its
+/// bytes (TentaForge) does so only where nobody but the owner may write them,
+/// and copies the file otherwise.
+#[cfg(unix)]
+const OWNER_ALONE_WRITES: u32 = 0o644;
+
+/// Takes the write bits of the group and of everybody off a file this store
+/// wrote (one it began under another mode and resumes).
+#[cfg(unix)]
+fn owner_alone_writes(file: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(file)?.permissions().mode() & 0o7777;
+    if mode & 0o022 == 0 {
+        return Ok(());
+    }
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode & !0o022))
+}
+
+/// A system without modes has nothing to take off.
+#[cfg(not(unix))]
+fn owner_alone_writes(_file: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 pub(crate) fn sha256_of(path: &Path) -> std::io::Result<String> {
@@ -1075,6 +1101,76 @@ mod tests {
             .unwrap()
             .join("model.gguf");
         assert_eq!(std::fs::read(file).unwrap(), weights);
+    }
+
+    /// **A blob is its owner's alone to write**, whatever mode the system
+    /// gives a new file and whatever mode an interrupted download was begun
+    /// under: an engine that shares a blob's bytes by a second name asks it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_blob_is_its_owners_alone_to_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        let weights = vec![7u8; 4096];
+        repository(&server, &weights).await;
+        let begun = b"0123456789".to_vec();
+        Mock::given(method("GET"))
+            .and(path("/api/models/org/begun/revision/main"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "sha": COMMIT,
+                "siblings": [{"rfilename": "model.gguf", "size": 10, "blobId": "cc33",
+                              "lfs": {"sha256": hex_sha256(&begun), "size": 10}}]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/org/begun/resolve/{COMMIT}/model.gguf")))
+            .respond_with(ResponseTemplate::new(206).set_body_bytes(begun[4..].to_vec()))
+            .mount(&server)
+            .await;
+        let blobs = dir.path().join("models--org--begun/blobs");
+        std::fs::create_dir_all(&blobs).unwrap();
+        let partial = blobs.join(format!("{}.incomplete", hex_sha256(&begun)));
+        std::fs::write(&partial, &begun[..4]).unwrap();
+        std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o666)).unwrap();
+
+        // The mask of a system whose users have a group each, for this fetch.
+        // SAFETY: `umask` only swaps the process's file mode mask.
+        let mask = unsafe { libc::umask(0o002) };
+        let store = store_at(dir.path(), &server);
+        let fetched = store
+            .download_model_selection(
+                "org/name",
+                None,
+                progress(),
+                ModelDownloadSelection::Files(vec![
+                    "config.json".into(),
+                    "model-Q4_K_M-00001-of-00002.gguf".into(),
+                ]),
+            )
+            .await;
+        let resumed = store
+            .download_model_selection(
+                "org/begun",
+                None,
+                progress(),
+                ModelDownloadSelection::Files(vec!["model.gguf".into()]),
+            )
+            .await;
+        // SAFETY: as above; the mask the process had is put back.
+        unsafe { libc::umask(mask) };
+
+        let mut seen = 0;
+        for snapshot in [fetched.unwrap(), resumed.unwrap()] {
+            let blobs = snapshot.parent().unwrap().parent().unwrap().join("blobs");
+            for blob in std::fs::read_dir(blobs).unwrap().flatten() {
+                let mode = blob.metadata().unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o644, "{:?}", blob.path());
+                seen += 1;
+            }
+        }
+        assert!(seen >= 3);
     }
 
     /// The real hub: a voice of a public repository (one small file the hub
