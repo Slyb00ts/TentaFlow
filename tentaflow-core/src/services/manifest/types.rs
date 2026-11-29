@@ -611,6 +611,13 @@ pub struct DockerDeploy {
     /// zaladowac (odpowiednik ComfyUI `checkpoint_file`).
     #[serde(default)]
     pub gguf_model_mount: bool,
+    /// The engine is whisper.cpp's server over one GGML file. At a deploy the
+    /// Core fetches the preset's file into the node's models root (the hub
+    /// cache, where the embedded engine and TentaForge take the same file)
+    /// and names its path in the container in `MODEL_PATH`; the image
+    /// downloads nothing.
+    #[serde(default)]
+    pub ggml_model_mount: bool,
     /// Device nodes of the host the container is given, as `docker run
     /// --device` (a directory gives every node in it). For an engine that
     /// drives a card through its kernel driver's own nodes, with no vendor

@@ -736,6 +736,45 @@ pub fn ensure_models_dirs() -> std::io::Result<PathBuf> {
     Ok(root)
 }
 
+/// **A models root of a test's own.** The override is the process's, so the
+/// tests that set it take turns; it is put back when the guard goes.
+#[cfg(test)]
+pub(crate) struct TestModelsRoot {
+    pub dir: tempfile::TempDir,
+    before: Option<PathBuf>,
+    _turn: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl TestModelsRoot {
+    pub(crate) fn new() -> Self {
+        let turn = lock_category_overrides();
+        let dir = tempfile::tempdir().unwrap();
+        let before = category_override(StorageCategory::Models);
+        set_category_override(
+            StorageCategory::Models,
+            Some(dir.path().to_string_lossy().into_owned()),
+        );
+        Self {
+            dir,
+            before,
+            _turn: turn,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestModelsRoot {
+    fn drop(&mut self) {
+        set_category_override(
+            StorageCategory::Models,
+            self.before
+                .take()
+                .map(|root| root.to_string_lossy().into_owned()),
+        );
+    }
+}
+
 /// Path inside a Docker container that tentaflow always mounts models_root
 /// to. Kept in one place so the Dockerfile entrypoints and the deploy
 /// layer agree on it.

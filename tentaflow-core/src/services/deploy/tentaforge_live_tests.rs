@@ -152,22 +152,33 @@ impl LiveTile {
 
         let home = LiveHome::new(models);
         // The containers tree as an installed node holds it for this engine:
-        // its launcher and its image's context, and nothing else of a checkout
-        // (an image's build context is the whole tree it is given).
-        let containers = home.dir.path().join("containers/tentaflow-containers/llm");
-        for part in ["native", "docker"] {
-            let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../tentaflow-containers/llm")
-                .join(part)
-                .join("tentaforge");
-            std::fs::create_dir_all(containers.join(part)).unwrap();
+        // the TentaForge launcher, the context of the engine's image, and
+        // nothing else of a checkout (an image's build context is the whole
+        // tree it is given).
+        let checkout =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tentaflow-containers");
+        let containers = home.dir.path().join("containers/tentaflow-containers");
+        let mut parts = vec![
+            "llm/native/tentaforge".to_string(),
+            "llm/docker/tentaforge".to_string(),
+        ];
+        let image = crate::services::manifest::registry()
+            .by_id(engine_id)
+            .and_then(|manifest| manifest.deploy.docker.as_ref())
+            .and_then(|docker| docker.context_path.clone());
+        if let Some(context) = image.filter(|context| !parts.contains(context)) {
+            parts.push(context);
+        }
+        for part in parts {
+            let to = containers.join(&part);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
             let copied = std::process::Command::new("cp")
                 .arg("-rp")
-                .arg(&from)
-                .arg(containers.join(part))
+                .arg(checkout.join(&part))
+                .arg(to.parent().unwrap())
                 .status()
                 .unwrap();
-            assert!(copied.success(), "{}", from.display());
+            assert!(copied.success(), "{part}");
         }
 
         let conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -225,7 +236,10 @@ impl LiveTile {
             .unwrap()
             .expect("the deployed service has a snapshot");
         let creds = crate::services::supervisor::local_service_creds(&db, &cipher, &info);
-        assert!(creds.is_some(), "a local engine with a bearer has credentials");
+        assert!(
+            creds.is_some() || !engine_id.starts_with("tentaforge"),
+            "a local engine with a bearer has credentials"
+        );
         let handles = LiveHandlesCache::new();
         handles.upsert_service_info(&info, creds).unwrap();
         let Some(BackendHandle::Http(client)) = handles.get("node-live", service_id) else {
@@ -284,6 +298,93 @@ impl LiveTile {
         let audio = tile.client.audio_speech(&request).await;
         tile.stop().await;
         audio.expect("the voice answers")
+    }
+}
+
+/// What a tile's Whisper heard in a WAV file.
+async fn heard_by(tile: &LiveTile, audio: Vec<u8>, language: &str) -> String {
+    let request = crate::api::openai::types::TranscriptionRequest {
+        file: audio.into(),
+        filename: "speech.wav".to_string(),
+        model: tile.model.clone(),
+        language: Some(language.to_string()),
+        prompt: None,
+        response_format: Some("json".to_string()),
+        temperature: None,
+        timestamp_granularities: None,
+        no_speech_threshold: None,
+        avg_logprob_threshold: None,
+        compression_ratio_threshold: None,
+        options: Default::default(),
+    };
+    tile.client
+        .audio_transcription(request)
+        .await
+        .expect("Whisper answers")
+        .text
+        .to_lowercase()
+}
+
+/// **One Whisper file for two engines.** whisper.cpp's container serves the
+/// GGML file TentaFlow fetched into the node's hub cache, and the TentaForge
+/// tile deployed after it takes that file instead of fetching one: the
+/// engine's name of it and the cache's are one inode.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker with an NVIDIA card, a GPU the engine serves and the network"]
+async fn whisper_cpp_in_a_container_and_the_tentaforge_tile_serve_one_file() {
+    use std::os::unix::fs::MetadataExt;
+    let models = tempfile::tempdir().unwrap();
+    let root = Some(models.path());
+    let none = || serde_json::json!({});
+    let polish = "Dzisiaj rano spadł pierwszy śnieg i całe miasto zrobiło się białe.";
+    let native = DeployMethod::NativeBinary;
+    let speech =
+        LiveTile::speak_by(native, "tentaforge-piper-pl-darkman", "pl", polish, root, none()).await;
+
+    let container =
+        LiveTile::deploy_by(DeployMethod::Docker, "whisper", "whisper-large-v3-turbo", root, none())
+            .await;
+    let in_the_container = heard_by(&container, speech.clone(), "pl").await;
+    container.stop().await;
+    println!("LIVE_ONE_WHISPER container: {in_the_container}");
+
+    let snapshots = models
+        .path()
+        .join("models--ggerganov--whisper.cpp/snapshots");
+    let commit = std::fs::read_dir(&snapshots)
+        .expect("TentaFlow fetched the file into the hub's layout")
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let cached = std::fs::metadata(commit.join("ggml-large-v3-turbo.bin")).unwrap();
+    assert_eq!(cached.uid(), std::fs::metadata(models.path()).unwrap().uid());
+
+    let tile = LiveTile::deploy_by(
+        native,
+        "tentaforge-stt",
+        "tentaforge-whisper-large-v3-turbo",
+        root,
+        none(),
+    )
+    .await;
+    let on_the_tile = heard_by(&tile, speech, "pl").await;
+    tile.stop().await;
+    println!("LIVE_ONE_WHISPER tile: {on_the_tile}");
+
+    let engines = std::fs::metadata(
+        models
+            .path()
+            .join("tentaforge/models/whisper-large-v3-turbo/ggml-large-v3-turbo.bin"),
+    )
+    .expect("the engine holds the file under its own name");
+    assert_eq!(engines.ino(), cached.ino(), "one file, two names");
+    for text in [in_the_container, on_the_tile] {
+        assert!(
+            text.contains("pierwszy śnieg") && text.contains("całe miasto"),
+            "{text}"
+        );
     }
 }
 

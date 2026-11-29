@@ -14,10 +14,9 @@ pub mod whisper;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
-use tracing::info;
 
 /// Globalny wspoldzielony SttManager — singleton per proces.
 static SHARED_STT: std::sync::OnceLock<Arc<RwLock<SttManager>>> = std::sync::OnceLock::new();
@@ -334,17 +333,6 @@ impl SttManager {
         Ok(())
     }
 
-    /// Katalog cache dla modeli Whisper
-    pub fn whisper_models_dir() -> PathBuf {
-        let base = dirs::data_local_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("tentaflow")
-            .join("models")
-            .join("whisper");
-        std::fs::create_dir_all(&base).ok();
-        base
-    }
-
     /// Downloads (when not cached) and loads the model of an embedded STT
     /// service row. `engine_id` and `model_repo` come from the deploy
     /// (manifest engine id + selected preset / user repo); nothing here has a
@@ -374,24 +362,23 @@ impl SttManager {
             }
             "whisper" => {
                 let source = resolve_ggml_source(model_repo, model_file)?;
-                let model_path = Self::whisper_models_dir().join(&source.filename);
-                if !model_path.exists() {
-                    info!(
-                        "Downloading whisper.cpp model {}/{} from HuggingFace...",
-                        source.repo, source.filename
-                    );
-                    if let Some(s) = log_sink {
-                        s.info(&format!(
-                            "[stt] downloading {}/{}",
-                            source.repo, source.filename
-                        ));
-                    }
-                    let api = hf_hub::api::tokio::Api::new()?;
-                    let repo = api.model(source.repo.clone());
-                    let hf_path = repo.get(&source.filename).await?;
-                    std::fs::copy(&hf_path, &model_path)?;
-                    info!("whisper.cpp model downloaded: {:?}", model_path);
-                }
+                // The node's one hub cache: the file another engine fetched
+                // (a container's whisper.cpp, TentaForge) is this file.
+                let snapshot = crate::hub::model_store::ModelStore::shared()
+                    .fetch_to_log(
+                        &source.repo,
+                        None,
+                        crate::hub::model_store::ModelDownloadSelection::Files(vec![source
+                            .filename
+                            .clone()]),
+                        log_sink,
+                        "stt",
+                    )
+                    .await
+                    .map_err(|e| {
+                        anyhow::anyhow!("download {}/{}: {e}", source.repo, source.filename)
+                    })?;
+                let model_path = snapshot.join(&source.filename);
                 self.load_model(&model_path, device, Some("whisper"), deploy_params)
                     .await
             }
@@ -407,6 +394,57 @@ impl SttManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **The embedded engine's GGML file is a file of the node's hub cache**,
+    /// under the repository whisper.cpp publishes it in: the file a
+    /// container's whisper.cpp and the TentaForge engine take too.
+    #[tokio::test]
+    #[ignore = "needs the network: downloads 148 MB from the hub"]
+    async fn the_embedded_whisper_file_lies_in_the_nodes_hub_cache() {
+        let root = crate::paths::TestModelsRoot::new();
+        let mut manager = SttManager::new();
+        let loaded = manager
+            .ensure_and_load(
+                "whisper",
+                "openai/whisper-base",
+                None,
+                None,
+                None,
+                WhisperDeployParams::default(),
+            )
+            .await;
+        let snapshots = root
+            .dir
+            .path()
+            .join("models--ggerganov--whisper.cpp/snapshots");
+        let commit = std::fs::read_dir(&snapshots)
+            .expect("the repository is in the hub's layout")
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let file = commit.join("ggml-base.bin");
+        assert!(std::fs::metadata(&file).unwrap().len() > 100_000_000);
+        assert_eq!(
+            std::fs::read_dir(root.dir.path())
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| !name.starts_with('.'))
+                .collect::<Vec<_>>(),
+            ["models--ggerganov--whisper.cpp"],
+            "nothing beside the hub's layout"
+        );
+        println!(
+            "LIVE_WHISPER_FILE {} loaded={}",
+            file.display(),
+            loaded.is_ok()
+        );
+        // A build without whisper.cpp says so after the fetch.
+        if cfg!(feature = "inference-whisper") {
+            loaded.expect("the engine loads the file");
+        }
+    }
 
     #[test]
     fn ggml_source_from_openai_preset() {

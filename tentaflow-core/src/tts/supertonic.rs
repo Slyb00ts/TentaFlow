@@ -104,18 +104,15 @@ struct Style {
     dp: Array3<f32>,
 }
 
-/// Wczytuje pojedynczy voice_style JSON i spłaszcza `data` (zagniezdzone
-/// `Vec<Vec<Vec<f32>>>`) do `Array3` o ksztalcie z `dims`. `bsz=1` — embedded
-/// engine syntezuje pojedynczy tekst na raz.
-fn load_voice_style(path: &Path) -> Result<Style> {
-    let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+/// Parses one voice style JSON and flattens `data` (nested
+/// `Vec<Vec<Vec<f32>>>`) into an `Array3` of the shape `dims` names. `bsz=1`:
+/// the embedded engine synthesizes one text at a time. `origin` names the
+/// style in an error.
+fn parse_voice_style(bytes: &[u8], origin: &str) -> Result<Style> {
     let data: VoiceStyleData =
-        serde_json::from_slice(&bytes).with_context(|| format!("parse {}", path.display()))?;
-
-    let ttl = flatten_style(&data.style_ttl)
-        .with_context(|| format!("style_ttl w {}", path.display()))?;
-    let dp =
-        flatten_style(&data.style_dp).with_context(|| format!("style_dp w {}", path.display()))?;
+        serde_json::from_slice(bytes).with_context(|| format!("parse {origin}"))?;
+    let ttl = flatten_style(&data.style_ttl).with_context(|| format!("style_ttl of {origin}"))?;
+    let dp = flatten_style(&data.style_dp).with_context(|| format!("style_dp of {origin}"))?;
     Ok(Style { ttl, dp })
 }
 
@@ -603,95 +600,42 @@ impl Loaded {
 }
 
 // =============================================================================
-// Auto-download z HuggingFace (Supertone/supertonic-3)
+// The model's files (Supertone/supertonic-3)
 // =============================================================================
 
-fn supertonic_cache_dir() -> PathBuf {
-    let base = dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("tentaflow")
-        .join("models")
-        .join("supertonic");
-    std::fs::create_dir_all(&base).ok();
-    base
-}
+/// The repository's directory of the four ONNX graphs, `tts.json` and
+/// `unicode_indexer.json`.
+const MODEL_DIRECTORY: &str = "onnx";
 
-/// Pliki modelu w repo (sciezka HF -> nazwa lokalna w korzeniu cache).
-const MODEL_FILES: &[(&str, &str)] = &[
-    ("onnx/text_encoder.onnx", "text_encoder.onnx"),
-    ("onnx/duration_predictor.onnx", "duration_predictor.onnx"),
-    ("onnx/vector_estimator.onnx", "vector_estimator.onnx"),
-    ("onnx/vocoder.onnx", "vocoder.onnx"),
-    ("onnx/tts.json", "tts.json"),
-    ("onnx/unicode_indexer.json", "unicode_indexer.json"),
-];
+/// The repository's directory of voice presets, one `<voice>.json` each.
+const VOICES_DIRECTORY: &str = "voice_styles";
 
-/// Voice presety pobierane do `voice_styles/` (5 zenskich + 5 meskich).
+/// The repository's voice presets (5 female + 5 male).
 const VOICE_PRESETS: &[&str] = &["F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5"];
 
-/// Glos "Jarvis" (voice clone) osadzony w binarce — dostepny lokalnie bez
-/// zaleznosci od pobrania z HuggingFace. Zapisywany do `voice_styles/jarvis.json`
-/// przy kazdym `prepare_model`, wiec dziala tez gdy cache zostal zaladowany
-/// przed dodaniem tego glosu.
+/// The "Jarvis" voice (a voice clone) this binary carries: a voice of every
+/// model directory, read from memory, never written beside the repository's
+/// files.
+const JARVIS_VOICE: &str = "jarvis";
 const JARVIS_VOICE_STYLE: &[u8] = include_bytes!("../../assets/voices/supertonic/jarvis.json");
 
-/// Pobiera model + voice_styles z `Supertone/supertonic-3` do
-/// `models/supertonic/<repo_sanitized>/`. Idempotentne — jezeli komplet plikow
-/// juz istnieje, zwraca natychmiast. Uzywa `download_with_progress`.
+/// **The model's files, in the node's one hub cache**: the repository's
+/// `onnx/` and `voice_styles/` as the repository lays them out. The answer is
+/// the snapshot directory, which [`SupertonicTtsEngine`] loads as it is; an
+/// engine that fetched the repository before (TentaForge, a container) left
+/// these same files.
 pub async fn prepare_model(repo_id: &str) -> Result<PathBuf> {
-    let safe_name = repo_id
-        .replace('/', "_")
-        .chars()
-        .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == '.')
-        .collect::<String>();
-    let target = supertonic_cache_dir().join(&safe_name);
-    std::fs::create_dir_all(target.join("voice_styles")).ok();
-
-    let jarvis_dest = target.join("voice_styles/jarvis.json");
-    std::fs::write(&jarvis_dest, JARVIS_VOICE_STYLE)
-        .with_context(|| format!("zapis osadzonego glosu jarvis -> {}", jarvis_dest.display()))?;
-
-    let complete = MODEL_FILES
-        .iter()
-        .all(|(_, local)| target.join(local).exists())
-        && target.join("voice_styles/M1.json").exists();
-    if complete {
-        info!(
-            "[supertonic] uzywam istniejacego cache: {}",
-            target.display()
-        );
-        return Ok(target);
-    }
-
-    info!(
-        "[supertonic] pobieranie {} -> {}",
-        repo_id,
-        target.display()
-    );
-    let base = format!("https://huggingface.co/{repo_id}/resolve/main");
-
-    for (remote, local) in MODEL_FILES {
-        let url = format!("{base}/{remote}");
-        let dest = target.join(local);
-        crate::services::model_download::download_with_progress(&url, &dest, local, None)
-            .await
-            .with_context(|| format!("pobieranie {remote}"))?;
-    }
-
-    for voice in VOICE_PRESETS {
-        let remote = format!("voice_styles/{voice}.json");
-        let url = format!("{base}/{remote}");
-        let dest = target.join(&remote);
-        // 404 = brak presetu w repo, nie failujemy (komplet glosow opcjonalny).
-        if let Err(e) =
-            crate::services::model_download::download_with_progress(&url, &dest, &remote, None)
-                .await
-        {
-            info!("[supertonic] pomijam voice {}: {}", voice, e);
-        }
-    }
-
-    Ok(target)
+    let directories = vec![MODEL_DIRECTORY.to_string(), VOICES_DIRECTORY.to_string()];
+    crate::hub::model_store::ModelStore::shared()
+        .fetch_to_log(
+            repo_id,
+            None,
+            crate::hub::model_store::ModelDownloadSelection::Under(directories),
+            None,
+            "tts",
+        )
+        .await
+        .map_err(|e| anyhow!("download {repo_id}: {e}"))
 }
 
 // =============================================================================
@@ -701,12 +645,11 @@ pub async fn prepare_model(repo_id: &str) -> Result<PathBuf> {
 pub struct SupertonicTtsEngine {
     loaded: Mutex<Option<Loaded>>,
     info: Mutex<Option<TtsModelInfo>>,
-    /// Katalog modelu (zapisany przy `load_model`) — potrzebny do zmiany glosu
-    /// w runtime (dostep do `voice_styles/`).
+    /// The model directory `load_model` was given: a voice asked for later is
+    /// read from its `voice_styles/`.
     model_dir: Mutex<Option<PathBuf>>,
-    /// Voice preset z presetu deployu (np. `M1`). `load_model` wybiera plik
-    /// `voice_styles/<hint>.json`; bez dopasowania spada na DEFAULT_VOICE lub
-    /// pierwszy plik z dysku.
+    /// The deploy preset's voice (`M1`). `load_model` picks the voice by
+    /// [`pick_voice`].
     voice_hint: Mutex<Option<String>>,
 }
 
@@ -736,55 +679,64 @@ impl SupertonicTtsEngine {
     }
 }
 
-/// Wybiera plik voice_style pasujacy do podpowiedzi. Preferuje dokladne dopaso-
-/// wanie `<hint>.json`, potem voice ktorego id zawiera sie w hincie (preset
-/// moze byc opakowany, np. `supertonic-M1`), potem DEFAULT_VOICE, na koncu
-/// pierwszy `.json` z katalogu.
-fn pick_voice_style(dir: &Path, hint: Option<&str>) -> Option<PathBuf> {
-    let styles_dir = dir.join("voice_styles");
-    let available: Vec<PathBuf> = std::fs::read_dir(&styles_dir)
-        .ok()?
+/// The voices of a model directory: the repository's `voice_styles/*.json`
+/// by name, and the Jarvis voice this binary carries.
+fn voice_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir.join(VOICES_DIRECTORY))
+        .into_iter()
         .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|s| s.to_str()) == Some("json"))
+        .filter_map(|path| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::to_string)
+        })
+        .filter(|name| name != JARVIS_VOICE)
         .collect();
-    if available.is_empty() {
-        return None;
-    }
+    names.sort();
+    names.push(JARVIS_VOICE.to_string());
+    names
+}
 
-    let stem = |p: &Path| p.file_stem().and_then(|s| s.to_str()).map(str::to_string);
-
+/// **The voice a hint names.** The exact name first (`M1`), then a voice whose
+/// name the hint contains (a preset may wrap it, `supertonic-3-m1`; longer
+/// names first, so `m10` is never read as `m1`), then DEFAULT_VOICE, then the
+/// first voice of the directory.
+fn pick_voice(dir: &Path, hint: Option<&str>) -> String {
+    let available = voice_names(dir);
     if let Some(hint) = hint {
-        let hint_lc = hint.to_ascii_lowercase();
-        // Dokladne dopasowanie nazwy pliku (np. `M1`).
-        if let Some(exact) = available.iter().find(|p| {
-            stem(p)
-                .map(|s| s.eq_ignore_ascii_case(hint))
-                .unwrap_or(false)
-        }) {
-            return Some(exact.clone());
+        if let Some(exact) = available
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(hint))
+        {
+            return exact.clone();
         }
-        // Preset opakowany (np. `supertonic-3-m1`) — szukamy voice id jako
-        // sufiksu/podciagu. Porownanie case-insensitive (pliki to `M1`/`F2`,
-        // preset id bywa lowercase). Dluzsze stemy najpierw, by `m10` nie
-        // zlapal `m1` (tu nie wystepuja, ale rezerwa na przyszle voices).
-        let mut by_len: Vec<&PathBuf> = available.iter().collect();
-        by_len.sort_by_key(|p| std::cmp::Reverse(stem(p).map(|s| s.len()).unwrap_or(0)));
-        if let Some(contained) = by_len.into_iter().find(|p| {
-            stem(p)
-                .map(|s| hint_lc.contains(&s.to_ascii_lowercase()))
-                .unwrap_or(false)
-        }) {
-            return Some(contained.clone());
+        let hint = hint.to_ascii_lowercase();
+        let mut by_length: Vec<&String> = available.iter().collect();
+        by_length.sort_by_key(|name| std::cmp::Reverse(name.len()));
+        if let Some(contained) = by_length
+            .into_iter()
+            .find(|name| hint.contains(&name.to_ascii_lowercase()))
+        {
+            return contained.clone();
         }
     }
-    if let Some(default) = available
-        .iter()
-        .find(|p| stem(p).as_deref() == Some(DEFAULT_VOICE))
-    {
-        return Some(default.clone());
+    if let Some(default) = available.iter().find(|name| *name == DEFAULT_VOICE) {
+        return default.clone();
     }
-    available.into_iter().next()
+    available[0].clone()
+}
+
+/// The style of a voice [`pick_voice`] named.
+fn load_voice(dir: &Path, name: &str) -> Result<Style> {
+    if name == JARVIS_VOICE {
+        return parse_voice_style(JARVIS_VOICE_STYLE, JARVIS_VOICE);
+    }
+    let path = dir.join(VOICES_DIRECTORY).join(format!("{name}.json"));
+    let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+    parse_voice_style(&bytes, &path.display().to_string())
 }
 
 /// `ort` runs in `load-dynamic` mode, so it needs to locate `libonnxruntime` at
@@ -883,18 +835,20 @@ fn find_versioned_dylib(dirs: &[std::path::PathBuf], libname: &str) -> Option<st
 }
 
 impl SupertonicTtsEngine {
-    /// Buduje czterosesyjny pipeline z katalogu modelu i wczytuje voice style.
-    /// Wydzielone z `load_model`, bo uzywane tez przy zmianie glosu w runtime.
+    /// Builds the four sessions from a model directory (a snapshot of the
+    /// repository: `onnx/` and `voice_styles/`) and loads the voice. Apart
+    /// from `load_model`, since a voice change at run time uses it too.
     fn build_loaded(&self, model_dir: &Path) -> Result<(Loaded, String)> {
         ensure_ort_dylib();
-        let cfg_bytes = std::fs::read(model_dir.join("tts.json"))
-            .with_context(|| format!("brak tts.json w {}", model_dir.display()))?;
+        let graphs = model_dir.join(MODEL_DIRECTORY);
+        let cfg_bytes = std::fs::read(graphs.join("tts.json"))
+            .with_context(|| format!("no tts.json in {}", graphs.display()))?;
         let cfg: Config = serde_json::from_slice(&cfg_bytes).context("parse tts.json")?;
 
-        let processor = UnicodeProcessor::new(&model_dir.join("unicode_indexer.json"))?;
+        let processor = UnicodeProcessor::new(&graphs.join("unicode_indexer.json"))?;
 
         let session = |name: &str| -> Result<Session> {
-            let path = model_dir.join(name);
+            let path = graphs.join(name);
             Session::builder()
                 .context("Session::builder")?
                 .commit_from_file(&path)
@@ -906,14 +860,8 @@ impl SupertonicTtsEngine {
         let vocoder = session("vocoder.onnx")?;
 
         let hint = self.voice_hint.lock().unwrap().clone();
-        let style_path = pick_voice_style(model_dir, hint.as_deref())
-            .ok_or_else(|| anyhow!("brak voice_styles/*.json w {}", model_dir.display()))?;
-        let voice_name = style_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or(DEFAULT_VOICE)
-            .to_string();
-        let style = load_voice_style(&style_path)?;
+        let voice_name = pick_voice(model_dir, hint.as_deref());
+        let style = load_voice(model_dir, &voice_name)?;
 
         Ok((
             Loaded {
@@ -968,14 +916,9 @@ impl TtsEngine for SupertonicTtsEngine {
             if req_voice != loaded.voice {
                 let dir = self.model_dir.lock().unwrap().clone();
                 if let Some(dir) = dir {
-                    if let Some(path) = pick_voice_style(&dir, Some(req_voice)) {
-                        loaded.style = load_voice_style(&path)?;
-                        loaded.voice = path
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or(req_voice)
-                            .to_string();
-                    }
+                    let voice = pick_voice(&dir, Some(req_voice));
+                    loaded.style = load_voice(&dir, &voice)?;
+                    loaded.voice = voice;
                 }
             }
         }
@@ -996,6 +939,86 @@ impl TtsEngine for SupertonicTtsEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A voice is a file of the repository's `voice_styles/`, by name, or
+    /// the Jarvis voice from memory**: nothing is written beside the
+    /// repository's files, so the model directory can be a hub snapshot.
+    #[test]
+    fn a_voice_is_picked_by_name_and_jarvis_needs_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let voices = dir.path().join(VOICES_DIRECTORY);
+        std::fs::create_dir_all(&voices).unwrap();
+        for name in ["M10", "F2", "M1"] {
+            std::fs::write(voices.join(format!("{name}.json")), b"{}").unwrap();
+        }
+        std::fs::write(voices.join("notes.txt"), b"").unwrap();
+        assert_eq!(voice_names(dir.path()), ["F2", "M1", "M10", "jarvis"]);
+        assert_eq!(pick_voice(dir.path(), Some("m1")), "M1");
+        assert_eq!(pick_voice(dir.path(), Some("supertonic-3-m10")), "M10");
+        assert_eq!(pick_voice(dir.path(), Some("supertonic-3-f2")), "F2");
+        assert_eq!(pick_voice(dir.path(), Some("Jarvis")), "jarvis");
+        assert_eq!(pick_voice(dir.path(), Some("nobody")), DEFAULT_VOICE);
+        assert_eq!(pick_voice(dir.path(), None), DEFAULT_VOICE);
+
+        let jarvis = load_voice(dir.path(), JARVIS_VOICE).unwrap();
+        assert!(!jarvis.ttl.is_empty() && !jarvis.dp.is_empty());
+        assert!(!voices.join("jarvis.json").exists(), "read from memory");
+        assert!(
+            load_voice(dir.path(), "M1").is_err(),
+            "a file is read as a style"
+        );
+
+        // A directory without voices still has the one this binary carries.
+        let bare = tempfile::tempdir().unwrap();
+        assert_eq!(pick_voice(bare.path(), Some("M1")), "jarvis");
+    }
+
+    /// **The embedded engine speaks from the node's hub cache**: the model
+    /// directory is the repository's snapshot, as the repository lays it out.
+    #[tokio::test]
+    #[ignore = "needs the network (400 MB from the hub) and ONNX Runtime"]
+    async fn the_embedded_engine_speaks_from_the_nodes_hub_cache() {
+        let root = crate::paths::TestModelsRoot::new();
+        let dir = prepare_model("Supertone/supertonic-3").await.unwrap();
+        assert!(dir.starts_with(
+            root.dir
+                .path()
+                .join("models--Supertone--supertonic-3/snapshots")
+        ));
+        assert!(dir.join("onnx/vocoder.onnx").is_file());
+        let mut engine = SupertonicTtsEngine::new();
+        engine.set_voice_hint(Some("supertonic-3-f1"));
+        let info = engine.load_model(&dir).unwrap();
+        assert_eq!(info.name, "supertonic-F1");
+
+        let say = |voice: &str| {
+            engine
+                .synthesize(SynthesizeParams {
+                    text: "The quick brown fox jumps over the lazy dog.".to_string(),
+                    language: Some("en".to_string()),
+                    voice: Some(voice.to_string()),
+                    ..Default::default()
+                })
+                .unwrap()
+        };
+        let female = say("F1");
+        let jarvis = say("jarvis");
+        println!(
+            "LIVE_SUPERTONIC F1={} jarvis={} samples at {} Hz",
+            female.samples.len(),
+            jarvis.samples.len(),
+            female.sample_rate
+        );
+        assert!(female.samples.len() > female.sample_rate as usize);
+        assert!(jarvis.samples.len() > jarvis.sample_rate as usize);
+        assert!(
+            std::fs::read_dir(dir.join(VOICES_DIRECTORY))
+                .unwrap()
+                .flatten()
+                .all(|voice| voice.file_name() != "jarvis.json"),
+            "nothing is written into the snapshot"
+        );
+    }
 
     #[test]
     fn preprocess_wraps_lang_tag_and_adds_period() {

@@ -51,6 +51,9 @@ pub enum ModelDownloadSelection {
     /// Exactly these repository paths, of any kind. The answer is the
     /// snapshot directory.
     Files(Vec<String>),
+    /// Every file in these directories of the repository, of any kind. The
+    /// answer is the snapshot directory.
+    Under(Vec<String>),
     /// One GGUF file by its repository path. The answer is that file.
     ExactFile(String),
     /// The GGUF file whose name carries this quantization (every part of it
@@ -161,12 +164,25 @@ impl ModelStore {
         if let Some(token) = hf_token {
             request = request.header("Authorization", format!("Bearer {token}"));
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|e| format!("HF revision request failed: {e}"))?;
-        if !response.status().is_success() {
-            return Err(format!("HF API returned {}", response.status()));
+        // A hub that does not answer (no network, a busy or failing server)
+        // is no reason to refuse what the cache holds: a node starts its
+        // engines without the network. A hub that answers "no" is believed.
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(e) => {
+                return self
+                    .held(model_id, &selection)
+                    .ok_or_else(|| format!("HF revision request failed: {e}"));
+            }
+        };
+        let status = response.status();
+        if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return self
+                .held(model_id, &selection)
+                .ok_or_else(|| format!("HF API returned {status}"));
+        }
+        if !status.is_success() {
+            return Err(format!("HF API returned {status}"));
         }
         let revision: Revision = response
             .json()
@@ -176,36 +192,20 @@ impl ModelStore {
             return Err(format!("HF API named no commit for {model_id}"));
         }
 
-        let mut chosen: Vec<&Sibling> = revision
+        let listed: Vec<&str> = revision
             .siblings
             .iter()
-            .filter(|sibling| selected_hf_path(&sibling.rfilename, &selection))
+            .map(|sibling| sibling.rfilename.as_str())
             .collect();
-        if let ModelDownloadSelection::GgufQuantization(_) = &selection {
-            chosen.sort_by(|a, b| a.rfilename.cmp(&b.rfilename));
-            if let Some(first) = chosen.first().map(|sibling| sibling.rfilename.clone()) {
-                chosen.retain(|sibling| same_gguf(&first, &sibling.rfilename));
-            }
-        }
-        let missing = match &selection {
-            ModelDownloadSelection::Files(files) => files
-                .iter()
-                .find(|file| !chosen.iter().any(|sibling| &sibling.rfilename == *file))
-                .map(|file| format!("HF repo does not contain selected file '{file}'")),
-            ModelDownloadSelection::All if chosen.is_empty() => {
-                Some("HF repo has no supported model files".to_string())
-            }
-            ModelDownloadSelection::ExactFile(file) if chosen.is_empty() => {
-                Some(format!("HF repo does not contain selected file '{file}'"))
-            }
-            ModelDownloadSelection::GgufQuantization(quant) if chosen.is_empty() => Some(format!(
-                "HF repo has no GGUF file matching quantization '{quant}'"
-            )),
-            _ => None,
-        };
-        if let Some(missing) = missing {
-            return Err(missing);
-        }
+        let chosen: Vec<&Sibling> = chosen_paths(&listed, &selection)?
+            .into_iter()
+            .filter_map(|path| {
+                revision
+                    .siblings
+                    .iter()
+                    .find(|sibling| sibling.rfilename == path)
+            })
+            .collect();
 
         let repo_dir = self.repo_dir(model_id);
         let blobs = repo_dir.join("blobs");
@@ -244,16 +244,156 @@ impl ModelStore {
 
         let snapshot = repo_dir.join("snapshots").join(&revision.sha);
         info!(model_id = %model_id, path = %snapshot.display(), "model in the hub cache");
-        Ok(match &selection {
-            ModelDownloadSelection::All | ModelDownloadSelection::Files(_) => snapshot,
-            ModelDownloadSelection::ExactFile(_) | ModelDownloadSelection::GgufQuantization(_) => {
-                snapshot.join(&chosen[0].rfilename)
+        Ok(answer(&snapshot, &selection, &chosen[0].rfilename))
+    }
+
+    /// **What the cache holds of a selection, asked when the hub does not
+    /// answer**: the snapshot `refs/main` names, where the selection finds
+    /// its files in it (every part of a split GGUF). A selection of named
+    /// files is proved by the files; a directory is believed where it holds
+    /// a file, and its engine names what it lacks. "Every file of the
+    /// repository" is the hub's to list, so it is not answered here: the
+    /// snapshot may hold a narrower selection of the same commit.
+    fn held(&self, model_id: &str, selection: &ModelDownloadSelection) -> Option<PathBuf> {
+        if matches!(selection, ModelDownloadSelection::All) {
+            return None;
+        }
+        let repo_dir = self.repo_dir(model_id);
+        let commit = std::fs::read_to_string(repo_dir.join("refs").join("main")).ok()?;
+        let commit = commit.trim();
+        if commit.len() != 40 || !is_hex(commit) {
+            return None;
+        }
+        let snapshot = repo_dir.join("snapshots").join(commit);
+        let mut listed = Vec::new();
+        list_files(&snapshot, "", &mut listed);
+        listed.sort();
+        let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
+        let chosen = chosen_paths(&listed, selection).ok()?;
+        if let Some((_, count)) = split_gguf(chosen[0]) {
+            if count.parse::<usize>().ok() != Some(chosen.len()) {
+                return None;
             }
-        })
+        }
+        warn!(
+            model_id = %model_id,
+            path = %snapshot.display(),
+            "the hub does not answer; the model is taken from the cache"
+        );
+        Some(answer(&snapshot, selection, chosen[0]))
+    }
+}
+
+/// Where a selection's files are: the file of a GGUF selection, the snapshot
+/// directory otherwise.
+fn answer(snapshot: &Path, selection: &ModelDownloadSelection, first: &str) -> PathBuf {
+    match selection {
+        ModelDownloadSelection::All
+        | ModelDownloadSelection::Files(_)
+        | ModelDownloadSelection::Under(_) => snapshot.to_path_buf(),
+        ModelDownloadSelection::ExactFile(_) | ModelDownloadSelection::GgufQuantization(_) => {
+            snapshot.join(first)
+        }
+    }
+}
+
+/// **The paths a selection takes of a repository's listing**, never none: a
+/// selection that asks for what the listing lacks is refused by name. A
+/// quantization takes one GGUF, with every part of a split one.
+fn chosen_paths<'a>(
+    listed: &[&'a str],
+    selection: &ModelDownloadSelection,
+) -> Result<Vec<&'a str>, String> {
+    let mut chosen: Vec<&str> = listed
+        .iter()
+        .copied()
+        .filter(|path| selected_hf_path(path, selection))
+        .collect();
+    if let ModelDownloadSelection::GgufQuantization(_) = selection {
+        chosen.sort_unstable();
+        if let Some(first) = chosen.first().copied() {
+            chosen.retain(|path| same_gguf(first, path));
+        }
+    }
+    let missing = match selection {
+        ModelDownloadSelection::Files(files) => files
+            .iter()
+            .find(|file| !chosen.contains(&file.as_str()))
+            .map(|file| format!("HF repo does not contain selected file '{file}'")),
+        ModelDownloadSelection::Under(directories) => directories
+            .iter()
+            .find(|directory| !chosen.iter().any(|path| lies_under(path, directory)))
+            .map(|directory| format!("HF repo has no file under '{directory}'")),
+        ModelDownloadSelection::All if chosen.is_empty() => {
+            Some("HF repo has no supported model files".to_string())
+        }
+        ModelDownloadSelection::ExactFile(file) if chosen.is_empty() => {
+            Some(format!("HF repo does not contain selected file '{file}'"))
+        }
+        ModelDownloadSelection::GgufQuantization(quant) if chosen.is_empty() => Some(format!(
+            "HF repo has no GGUF file matching quantization '{quant}'"
+        )),
+        _ => None,
+    };
+    match missing {
+        Some(missing) => Err(missing),
+        None if chosen.is_empty() => Err("the selection names no file".to_string()),
+        None => Ok(chosen),
+    }
+}
+
+/// The files of a snapshot by their repository paths (a link to a blob that
+/// is there is a file; one whose blob is gone is not).
+fn list_files(directory: &Path, prefix: &str, listed: &mut Vec<String>) {
+    for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let path = entry.path();
+        if path.is_dir() {
+            list_files(&path, &format!("{prefix}{name}/"), listed);
+        } else if path.is_file() {
+            listed.push(format!("{prefix}{name}"));
+        }
     }
 }
 
 impl ModelStore {
+    /// **A download whose progress a deploy's window shows**: every embedded
+    /// engine fetches its repository through this one call. `tag` names the
+    /// engine in the lines (`[stt]`, `[tts]`).
+    pub async fn fetch_to_log(
+        &self,
+        model_id: &str,
+        hf_token: Option<&str>,
+        selection: ModelDownloadSelection,
+        log: Option<&crate::services::deploy::LogSink>,
+        tag: &str,
+    ) -> Result<PathBuf, String> {
+        if let Some(log) = log {
+            log.phase("download-model", &format!("[{tag}] downloading {model_id}"));
+        }
+        let (progress_tx, mut progress_rx) = mpsc::channel::<DownloadProgress>(128);
+        let window = log.cloned();
+        let tag = tag.to_string();
+        let shown = tokio::spawn(async move {
+            while let Some(progress) = progress_rx.recv().await {
+                if let Some(window) = &window {
+                    window.progress(
+                        "download-model",
+                        progress.percent.round().clamp(0.0, 100.0) as u8,
+                        &format!("[{tag}] {} {:.1}%", progress.file_name, progress.percent),
+                    );
+                }
+            }
+        });
+        let fetched = self
+            .download_model_selection(model_id, hf_token, progress_tx, selection)
+            .await;
+        let _ = shown.await;
+        fetched
+    }
+
     /// `<endpoint>/<org>/<name>/resolve/<commit>/<path>`, each part of the
     /// path a segment of its own: a `#`, `?` or `%` in a file's name is the
     /// name, never the URL's.
@@ -514,7 +654,7 @@ fn link_snapshot(
 }
 
 /// The hub's relative link, valid wherever the cache is mounted. A system that
-/// refuses links (an iOS sandbox, Windows without the privilege) gets the next
+/// refuses links (an iOS sandbox; Windows, where none is tried) gets the next
 /// best name of the same bytes, a hard link and then a copy, as the hub's own
 /// tools do there. A name another writer placed meanwhile is kept: nothing is
 /// ever written through it.
@@ -544,12 +684,11 @@ fn symlink(relative: &str, pointer: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(relative, pointer)
 }
 
-#[cfg(windows)]
-fn symlink(relative: &str, pointer: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_file(relative.replace('/', "\\"), pointer)
-}
 
-#[cfg(not(any(unix, windows)))]
+/// No link elsewhere: a Linux container that is given the models root of a
+/// Windows host cannot follow a Windows link, and a hard link is a file to
+/// everyone.
+#[cfg(not(unix))]
 fn symlink(_relative: &str, _pointer: &Path) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
@@ -590,6 +729,9 @@ fn selected_hf_path(path: &str, selection: &ModelDownloadSelection) -> bool {
                 || path.ends_with(".tiktoken")
         }
         ModelDownloadSelection::Files(files) => files.iter().any(|file| file == path),
+        ModelDownloadSelection::Under(directories) => directories
+            .iter()
+            .any(|directory| lies_under(path, directory)),
         ModelDownloadSelection::ExactFile(file) => {
             valid_hf_relative_path(file) && path == file && path.ends_with(".gguf")
         }
@@ -598,6 +740,13 @@ fn selected_hf_path(path: &str, selection: &ModelDownloadSelection) -> bool {
             path_lc.ends_with(".gguf") && path_lc.contains(&quant.to_ascii_lowercase())
         }
     }
+}
+
+/// Whether a repository path lies in a directory of the repository, at any
+/// depth.
+fn lies_under(path: &str, directory: &str) -> bool {
+    path.strip_prefix(directory.trim_end_matches('/'))
+        .is_some_and(|rest| rest.starts_with('/'))
 }
 
 pub fn valid_hf_relative_path(path: &str) -> bool {
@@ -949,6 +1098,107 @@ mod tests {
         assert!(!valid_hf_relative_path("/tmp/model.gguf"));
         assert!(!valid_hf_relative_path("nested\\model.gguf"));
         assert!(!valid_hf_relative_path("C:model.gguf"));
+    }
+
+    /// **Whole directories of a repository come with every file in them**,
+    /// of any kind, and nothing beside them; a directory the repository lacks
+    /// fails the download.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_files_under_a_directory_come_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        repository(&server, b"unused").await;
+        let store = store_at(dir.path(), &server);
+        let under = |names: &[&str]| {
+            ModelDownloadSelection::Under(names.iter().map(|name| name.to_string()).collect())
+        };
+        let snapshot = store
+            .fetch_to_log("org/name", None, under(&["1_Pooling"]), None, "test")
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(snapshot.join("1_Pooling/config.json")).unwrap(),
+            b"{ }"
+        );
+        assert!(!snapshot.join("config.json").exists(), "only the directory");
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+
+        let lacking = store
+            .fetch_to_log(
+                "org/name",
+                None,
+                under(&["1_Pooling", "1_Pool"]),
+                None,
+                "test",
+            )
+            .await;
+        assert_eq!(lacking.unwrap_err(), "HF repo has no file under '1_Pool'");
+    }
+
+    /// **A hub that does not answer is no reason to refuse what the cache
+    /// holds**: the same snapshot and the same file are named, a split GGUF
+    /// only whole. What the cache lacks is still refused, and a hub that
+    /// answers "no" is believed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_node_without_the_hub_is_answered_from_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        repository(&server, b"weights").await;
+        let store = store_at(dir.path(), &server);
+        let files = |names: &[&str]| {
+            ModelDownloadSelection::Files(names.iter().map(|name| name.to_string()).collect())
+        };
+        let quantization = |name: &str| ModelDownloadSelection::GgufQuantization(name.to_string());
+        let fetch = |store: &ModelStore, selection| {
+            let store = store.clone();
+            async move {
+                store
+                    .download_model_selection("org/name", None, progress(), selection)
+                    .await
+            }
+        };
+        let snapshot = fetch(&store, files(&["config.json"])).await.unwrap();
+        let split = fetch(&store, quantization("Q4_K_M")).await.unwrap();
+
+        // a busy hub, then no hub at all
+        let busy = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&busy)
+            .await;
+        let gone = ModelStore {
+            base_dir: dir.path().to_path_buf(),
+            endpoint: "http://127.0.0.1:9".to_string(),
+        };
+        for offline in [store_at(dir.path(), &busy), gone] {
+            assert_eq!(fetch(&offline, files(&["config.json"])).await, Ok(snapshot.clone()));
+            assert_eq!(fetch(&offline, quantization("Q4_K_M")).await, Ok(split.clone()));
+            // every file of a repository is the hub's to list
+            assert!(fetch(&offline, ModelDownloadSelection::All).await.is_err());
+            assert!(fetch(&offline, files(&["config.json", "1_Pooling/config.json"]))
+                .await
+                .is_err());
+            assert!(fetch(&offline, quantization("Q8_0")).await.is_err());
+        }
+
+        // a split GGUF that lost a part is not one
+        std::fs::remove_file(snapshot.join("model-Q4_K_M-00002-of-00002.gguf")).unwrap();
+        assert!(fetch(&store_at(dir.path(), &busy), quantization("Q4_K_M"))
+            .await
+            .is_err());
+
+        // a hub that answers "no" is believed, whatever the cache holds
+        let refusing = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&refusing)
+            .await;
+        assert_eq!(
+            fetch(&store_at(dir.path(), &refusing), files(&["config.json"])).await,
+            Err("HF API returned 404 Not Found".to_string())
+        );
     }
 
     /// A file's name is a segment of the URL, whatever characters it holds.

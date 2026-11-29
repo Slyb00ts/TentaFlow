@@ -1,45 +1,28 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Plik: entrypoint.sh
-# Opis: whisper.cpp server direct-http (bez sidecara). Core gada HTTP wprost do
-#       host-mapped portu. whisper.cpp uzywa modeli w formacie ggml (NIE HF
-#       safetensors), wiec entrypoint pobiera odpowiedni ggml z repo
-#       ggerganov/whisper.cpp gdy go brak. Preset (env MODEL = repo openai/...)
-#       mapujemy na wariant ggml; mozna nadpisac WHISPER_GGML_MODEL.
+# File: entrypoint.sh
+# Description: whisper.cpp's server, direct-http (no sidecar): the Core speaks
+#              HTTP to the host-mapped port. whisper.cpp loads one GGML file.
+#              TentaFlow fetches it at the deploy into the node's models root
+#              (the hub cache every engine of the node shares, mounted at
+#              /data/models) and names it in MODEL_PATH; the image downloads
+#              nothing.
 # =============================================================================
 
 set -uo pipefail
 
 PORT="${PORT:-8081}"
 WHISPER_ARGS="${WHISPER_ARGS:---threads 4 --processors 1}"
-MODELS_DIR="/data/models"
 
-# Wybor pliku ggml: jawny WHISPER_GGML_MODEL > heurystyka z MODEL (preset) > turbo.
-GGML_FILE="${WHISPER_GGML_MODEL:-}"
-if [[ -z "$GGML_FILE" ]]; then
-  case "${MODEL:-}" in
-    *base*)        GGML_FILE="ggml-base.bin" ;;
-    *turbo*)       GGML_FILE="ggml-large-v3-turbo-q5_0.bin" ;;
-    *large-v3*|*) GGML_FILE="ggml-large-v3-turbo-q5_0.bin" ;;
-  esac
+if [[ -z "${MODEL_PATH:-}" || ! -f "$MODEL_PATH" ]]; then
+  echo "[entrypoint] ERROR: MODEL_PATH names no GGML file (${MODEL_PATH:-unset}); TentaFlow fetches it at the deploy"
+  exit 1
 fi
 
-MODEL_PATH="${MODEL_PATH:-$MODELS_DIR/$GGML_FILE}"
-
-if [[ ! -f "$MODEL_PATH" ]]; then
-  mkdir -p "$MODELS_DIR"
-  URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$GGML_FILE"
-  echo "[entrypoint] pobieram model ggml: $URL"
-  curl -fL --retry 3 -o "$MODEL_PATH" "$URL" || {
-    echo "[entrypoint] ERROR: pobranie modelu $GGML_FILE nie powiodlo sie"
-    exit 1
-  }
-fi
-
-echo "[entrypoint] start whisper na 0.0.0.0:$PORT (model=$MODEL_PATH)"
-# --inference-path: whisper.cpp domyslnie serwuje na /inference, a Core
-# (api=openai-compatible) POST-uje na /v1/audio/transcriptions. Multipart `file`
-# + odpowiedz {"text":...} sa zgodne, wiec wystarczy zmienic sciezke.
+echo "[entrypoint] whisper on 0.0.0.0:$PORT (model=$MODEL_PATH)"
+# --inference-path: whisper.cpp serves /inference by default, and the Core
+# (api=openai-compatible) posts to /v1/audio/transcriptions. The multipart
+# `file` and the {"text":...} answer agree, so the path alone is changed.
 # shellcheck disable=SC2086
 exec whisper-server \
   --host 0.0.0.0 --port "$PORT" \

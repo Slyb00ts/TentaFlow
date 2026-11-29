@@ -1698,6 +1698,15 @@ mod services_manifest_build {
         pub default_build_args: BTreeMap<String, String>,
         #[serde(default)]
         pub arch_variants: BTreeMap<String, DockerArchVariant>,
+        /// Mirror of runtime `DockerDeploy.gpus`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub gpus: Option<String>,
+        /// Mirror of runtime `DockerDeploy.gguf_model_mount`.
+        #[serde(default)]
+        pub gguf_model_mount: bool,
+        /// Mirror of runtime `DockerDeploy.ggml_model_mount`.
+        #[serde(default)]
+        pub ggml_model_mount: bool,
         /// Mirror of runtime `DockerDeploy.devices`.
         #[serde(default)]
         pub devices: Vec<String>,

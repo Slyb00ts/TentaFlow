@@ -573,6 +573,47 @@ fn manifest_forbids_gpu(manifest_gpus: Option<&str>, gpu_supported: Option<bool>
 /// receives a GPU, no matter what the wizard, the API, a mesh peer or a stale
 /// `config_json` in the database asks for. It can only take the GPU away, never
 /// grant one against the operator's choice.
+/// **Whether a container that is waited for has already failed its start**,
+/// and with what exit code. One that is not running has. So has one Docker
+/// has started again: a deploy creates its container, so a restart counted
+/// on it is Docker's answer to an exit, and the engine's container restarts
+/// unless stopped. An engine that refuses its command line, or dies while
+/// it loads, would be restarted for as long as the deploy waited, and reads
+/// as running between two attempts. The exit code is the one Docker still
+/// shows (it clears it at a start).
+#[cfg(feature = "docker")]
+fn exit_before_ready(info: &bollard::models::ContainerInspectResponse) -> Option<Option<i32>> {
+    let state = info.state.as_ref();
+    let code = state.and_then(|s| s.exit_code).map(|c| c as i32);
+    if !state.and_then(|s| s.running).unwrap_or(false) {
+        return Some(code);
+    }
+    let started_again = state.and_then(|s| s.restarting).unwrap_or(false)
+        || info.restart_count.unwrap_or(0) > 0;
+    started_again.then_some(code.filter(|c| *c != 0))
+}
+
+/// **A file of the models root, by the path a container sees it under**: the
+/// root is mounted at [`crate::paths::CONTAINER_MODELS_PATH`], and a link of
+/// the hub's layout is relative, so it leads to the same bytes there.
+#[cfg(feature = "docker")]
+fn path_in_the_container(host_path: &std::path::Path) -> Result<String, DeployError> {
+    let under = host_path
+        .strip_prefix(crate::paths::models_root())
+        .map_err(|_| {
+            DeployError::Manifest(format!(
+                "model path {} is not under the models root",
+                host_path.display()
+            ))
+        })?;
+    let mut path = String::from(crate::paths::CONTAINER_MODELS_PATH);
+    for part in under.components() {
+        path.push('/');
+        path.push_str(&part.as_os_str().to_string_lossy());
+    }
+    Ok(path)
+}
+
 #[cfg(feature = "docker")]
 fn resolve_gpu_selection(
     user_config: &serde_json::Value,
@@ -2034,22 +2075,42 @@ impl DeployStrategy for DockerDeploy {
                 .map_err(|e| DeployError::Manifest(format!("download gguf {repo}: {e}")))?;
             let _ = progress_task.await;
 
-            // Host cache lezy pod models_root() zamontowanym jako
-            // CONTAINER_MODELS_PATH, wiec wystarczy przelozyc sciezke.
-            let rel = host_path
-                .strip_prefix(crate::paths::models_root())
-                .map_err(|_| {
+            env.insert("MODEL_PATH".into(), path_in_the_container(&host_path)?);
+        }
+
+        // whisper.cpp's server (ggml_model_mount): one GGML file, fetched
+        // here into the node's hub cache and named in `MODEL_PATH`.
+        if docker_section.ggml_model_mount {
+            let repo =
+                super::resolve_model_repo(&self.manifest, &self.user_config).ok_or_else(|| {
+                    DeployError::Manifest(
+                        "ggml_model_mount engine has no resolvable model repo".into(),
+                    )
+                })?;
+            let model_file = self.user_config.get("model_file").and_then(|v| v.as_str());
+            let source = crate::stt::resolve_ggml_source(&repo, model_file)
+                .map_err(|e| DeployError::Manifest(e.to_string()))?;
+            let snapshot = crate::hub::model_store::ModelStore::shared()
+                .fetch_to_log(
+                    &source.repo,
+                    self.hf_token.as_deref(),
+                    crate::hub::model_store::ModelDownloadSelection::Files(vec![source
+                        .filename
+                        .clone()]),
+                    self.log_sink.as_ref(),
+                    "docker",
+                )
+                .await
+                .map_err(|e| {
                     DeployError::Manifest(format!(
-                        "gguf path {} is not under models_root",
-                        host_path.display()
+                        "download {}/{}: {e}",
+                        source.repo, source.filename
                     ))
                 })?;
-            let container_path = format!(
-                "{}/{}",
-                crate::paths::CONTAINER_MODELS_PATH,
-                rel.to_string_lossy()
+            env.insert(
+                "MODEL_PATH".into(),
+                path_in_the_container(&snapshot.join(&source.filename))?,
             );
-            env.insert("MODEL_PATH".into(), container_path);
         }
 
         let gpu = resolve_gpu_selection(
@@ -2232,22 +2293,7 @@ impl DeployStrategy for DockerDeploy {
                 let n = name_for_probe.clone();
                 async move {
                     match d.inspect_container(&n, None).await {
-                        Ok(info) => {
-                            let running =
-                                info.state.as_ref().and_then(|s| s.running).unwrap_or(false);
-                            if running {
-                                None
-                            } else {
-                                // Exited — surface the exit code if Docker
-                                // reported one.
-                                let code = info
-                                    .state
-                                    .as_ref()
-                                    .and_then(|s| s.exit_code)
-                                    .map(|c| c as i32);
-                                Some(code)
-                            }
-                        }
+                        Ok(info) => exit_before_ready(&info),
                         // Inspect failed — likely the container vanished.
                         Err(_) => Some(None),
                     }
@@ -2377,6 +2423,87 @@ impl DeployStrategy for DockerDeploy {
 
 #[cfg(test)]
 mod tests {
+    /// **A file of the hub cache is named to a container by its mounted
+    /// path**, whatever directories lie between; a file outside the models
+    /// root has no such path.
+    #[cfg(feature = "docker")]
+    #[test]
+    fn a_file_of_the_models_root_is_named_by_its_mounted_path() {
+        let root = crate::paths::TestModelsRoot::new();
+        let file = root
+            .dir
+            .path()
+            .join("models--a--b/snapshots/c0/dir/model.gguf");
+        assert_eq!(
+            super::path_in_the_container(&file).unwrap(),
+            "/data/models/models--a--b/snapshots/c0/dir/model.gguf"
+        );
+        assert!(super::path_in_the_container(std::path::Path::new("/elsewhere/m.gguf")).is_err());
+    }
+
+    /// **An engine that refuses its start fails the deploy at once**: Docker
+    /// starts its container again and again, and between two attempts it
+    /// reads as running. A container running its first start is waited for.
+    #[cfg(feature = "docker")]
+    #[test]
+    fn a_container_docker_keeps_restarting_has_failed_its_start() {
+        use bollard::models::{ContainerInspectResponse, ContainerState};
+        let container = |running: bool, restarting: bool, restarts: i64, code: i64| {
+            ContainerInspectResponse {
+                restart_count: Some(restarts),
+                state: Some(ContainerState {
+                    running: Some(running),
+                    restarting: Some(restarting),
+                    exit_code: Some(code),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
+        };
+        assert_eq!(super::exit_before_ready(&container(true, false, 0, 0)), None);
+        assert_eq!(super::exit_before_ready(&container(false, false, 0, 1)), Some(Some(1)));
+        // between two attempts: "running", restarting after exit code 1
+        assert_eq!(super::exit_before_ready(&container(true, true, 0, 1)), Some(Some(1)));
+        // a later attempt is up (Docker cleared the code): the restart it
+        // counted says the start before it failed
+        assert_eq!(super::exit_before_ready(&container(true, false, 3, 0)), Some(None));
+        assert_eq!(super::exit_before_ready(&ContainerInspectResponse::default()), Some(None));
+    }
+
+    /// **What a manifest says of its container reaches the deploy**: the
+    /// baked registry keeps the model mounts and the GPU word. (The build
+    /// script's copy of the manifest types dropped them, so llama.cpp's
+    /// container was started without its GGUF.)
+    #[test]
+    fn a_manifests_container_words_survive_the_bake() {
+        let docker = |engine: &str| {
+            crate::services::manifest::registry()
+                .by_id(engine)
+                .expect("the manifest is baked in")
+                .deploy
+                .docker
+                .clone()
+                .unwrap()
+        };
+        assert!(docker("llama-cpp").gguf_model_mount);
+        assert!(docker("jina-embed-gguf").gguf_model_mount);
+        assert!(!docker("llama-cpp").ggml_model_mount);
+        assert!(docker("whisper").ggml_model_mount);
+        assert_eq!(docker("searxng").gpus.as_deref(), Some("none"));
+        assert_eq!(docker("whisper").gpus, None);
+    }
+
+    /// whisper.cpp's container is handed its GGML file by the Core: the
+    /// entrypoint downloads nothing.
+    #[test]
+    fn the_whisper_image_is_handed_its_model() {
+        let entrypoint = include_str!(
+            "../../../../tentaflow-containers/stt/docker/whisper/entrypoint.sh"
+        );
+        assert!(!entrypoint.contains("curl") && !entrypoint.contains("huggingface.co"));
+        assert!(entrypoint.contains("--model \"$MODEL_PATH\""));
+    }
+
     use super::*;
     use std::collections::HashSet;
 
