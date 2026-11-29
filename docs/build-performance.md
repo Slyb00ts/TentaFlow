@@ -35,6 +35,22 @@ swoje `--features` i target. Linux/macOS:
 ./scripts/build.sh test -p tentaflow-core --lib --locked --no-default-features --features gpu-vulkan
 ```
 
+Na macOS zwykłe `cargo build` korzysta z konfiguracji SDK instalowanej przez
+`setup.sh` dla nowych terminali Bash/Zsh. `SDKROOT` trafia do całego procesu
+Cargo, w tym skryptów budowania zależności. SDK jest odczytywane przez
+`xcrun --sdk macosx --show-sdk-path` przy starcie
+terminala z aktywnego toolchaina (`xcode-select` lub `DEVELOPER_DIR`), bez zapisanej
+ścieżki do konkretnej wersji Xcode. Po setupie w już otwartym terminalu wykonaj
+`. "$HOME/.config/tentaflow/macos-sdk.sh"`. Biblioteki iOS nadal otrzymują osobne
+SDK docelowe; narzędzia uruchamiane podczas buildu na Macu korzystają z SDK macOS.
+Opcjonalny `build.sh` korzysta z tego samego wyboru SDK.
+
+Zwykłe `cargo build` na macOS/Linux samodzielnie wybiera Python 3.11+ do eksportu
+źródeł kontenerów. Korzysta z tego samego wykrywania co setup: sprawdza
+`TENTAFLOW_PYTHON`, `python3`, wersjonowane interpretery `python3.N` w `PATH`
+oraz zainstalowany Python zarządzany przez `uv`. Starszy systemowy `python3`
+nie przesłania nowszej wersji. Build nie instaluje interpretera automatycznie.
+
 PowerShell (ładuje środowisko MSVC x64, Ninja i zmienne z `scripts\setup.ps1`;
 `-Edition`/`-Backend` odpowiadają macierzy wydań i wariantom
 `scripts\native-libs\build-all.ps1 -Backend`):

@@ -8,6 +8,7 @@ set -euo pipefail
 
 # Toolchain pins shared with the Windows setup and the native-libs scripts.
 source "$(dirname "${BASH_SOURCE[0]}")/lib/versions.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/macos-sdk.sh"
 
 # Kolory
 RED='\033[0;31m'
@@ -1196,6 +1197,47 @@ install_android_rust_tools() {
     fi
 }
 
+install_macos_sdk_environment() {
+    [[ "$DISTRO" == macos ]] || return 0
+    resolve_macos_sdk "macos-$(uname -m)" || return 1
+
+    local profile_home="${1:-$HOME}"
+    local env_dir="$profile_home/.config/tentaflow"
+    local env_file="$env_dir/macos-sdk.sh"
+    local helper="$(dirname "${BASH_SOURCE[0]}")/lib/macos-sdk.sh"
+    mkdir -p "$env_dir"
+    local temporary
+    temporary=$(mktemp "$env_dir/.macos-sdk.XXXXXX")
+    # Resolve at shell startup so an Xcode update never leaves a stale SDK path.
+    cat "$helper" > "$temporary"
+    cat >> "$temporary" <<'ENV'
+
+case "$(uname -s)" in
+  Darwin) resolve_macos_sdk "macos-$(uname -m)" ;;
+esac
+ENV
+    if ! cmp -s "$temporary" "$env_file"; then
+        mv "$temporary" "$env_file"
+    else
+        rm "$temporary"
+    fi
+
+    local profile
+    local profiles=("$profile_home/.profile" "$profile_home/.bashrc")
+    [[ ! -f "$profile_home/.bash_profile" ]] || profiles+=("$profile_home/.bash_profile")
+    local zsh_home="${ZDOTDIR:-$profile_home}"
+    mkdir -p "$zsh_home"
+    profiles+=("$zsh_home/.zprofile" "$zsh_home/.zshrc")
+    local source_line='. "$HOME/.config/tentaflow/macos-sdk.sh"'
+    for profile in "${profiles[@]}"; do
+        if ! grep -Fqx "$source_line" "$profile" 2>/dev/null; then
+            printf '\n%s\n' "$source_line" >> "$profile"
+        fi
+    done
+    log_ok "SDK macOS: $SDKROOT (nowe terminale ustawia SDKROOT automatycznie)"
+    log_info 'W obecnym terminalu: . "$HOME/.config/tentaflow/macos-sdk.sh"'
+}
+
 # --- iOS targets (macOS only) ---
 
 install_ios_targets() {
@@ -2248,6 +2290,7 @@ main() {
     download_meeting_bot_assets
 
     install_base
+    install_macos_sdk_environment
     TENTAFLOW_PYTHON=$(bash "$(dirname "${BASH_SOURCE[0]}")/ensure-python.sh" --install)
     export TENTAFLOW_PYTHON
     ensure_docker

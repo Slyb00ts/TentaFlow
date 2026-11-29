@@ -1347,25 +1347,26 @@ fn pack_container_contexts(out_dir: &Path) {
     }
     println!("cargo:rerun-if-changed=src/services/manifest/vocabulary.rs");
     println!("cargo:rerun-if-env-changed=TENTAFLOW_PYTHON");
-    println!(
-        "cargo:rerun-if-changed={}",
-        workspace_root.join("scripts/ensure-python.sh").display()
-    );
-    let python = std::env::var("TENTAFLOW_PYTHON").unwrap_or_else(|_| {
-        if cfg!(windows) {
-            return "python".into();
-        }
-        // A bare `cargo build` has no wrapper to pick the interpreter, and the system
-        // python3 on macOS is 3.9; reuse the one resolver the scripts already share.
-        Command::new("bash")
-            .arg(workspace_root.join("scripts/ensure-python.sh"))
+    let python = if cfg!(windows) {
+        std::env::var("TENTAFLOW_PYTHON").unwrap_or_else(|_| "python".into())
+    } else {
+        let resolver = workspace_root.join("scripts/ensure-python.sh");
+        println!("cargo:rerun-if-changed={}", resolver.display());
+        println!("cargo:rerun-if-env-changed=PATH");
+        let output = Command::new("bash")
+            .arg(resolver)
             .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| "python3".into())
-    });
+            .expect("Could not run the Python interpreter resolver");
+        assert!(
+            output.status.success(),
+            "Python 3.11+ is required to export container sources: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout)
+            .expect("Python interpreter path must be UTF-8")
+            .trim()
+            .to_owned()
+    };
     let bundle_path = out_dir.join("container_bundle.tar.gz");
     let output = Command::new(python)
         .arg(script)

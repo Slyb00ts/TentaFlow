@@ -6,7 +6,17 @@
 # =============================================================================
 set -euo pipefail
 
-for PYTHON_CANDIDATE in "${TENTAFLOW_PYTHON:-}" python3 python3.12; do
+PYTHON_CANDIDATES=("${TENTAFLOW_PYTHON:-}" python3)
+IFS=: read -r -a PYTHON_DIRECTORIES <<< "$PATH"
+for PYTHON_DIRECTORY in "${PYTHON_DIRECTORIES[@]}"; do
+    for PYTHON_EXECUTABLE in "${PYTHON_DIRECTORY:-.}"/python3.[0-9]*; do
+        if [[ "${PYTHON_EXECUTABLE##*/}" =~ ^python3\.[0-9]+$ && -x "$PYTHON_EXECUTABLE" ]]; then
+            PYTHON_CANDIDATES+=("$PYTHON_EXECUTABLE")
+        fi
+    done
+done
+
+for PYTHON_CANDIDATE in "${PYTHON_CANDIDATES[@]}"; do
     if [[ -n "$PYTHON_CANDIDATE" ]] && command -v "$PYTHON_CANDIDATE" >/dev/null 2>&1; then
         if PYTHON_PATH=$("$PYTHON_CANDIDATE" -c 'import sys; sys.exit(1) if sys.version_info < (3, 11) else print(sys.executable)' 2>/dev/null); then
             printf '%s\n' "$PYTHON_PATH"

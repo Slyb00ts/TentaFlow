@@ -12,6 +12,10 @@ if [[ "${1:-}" =~ ^(build|test|check|prune|report)$ ]]; then
     BUILD_COMMAND="$1"
     shift
 fi
+if [[ "$(uname -s)" == Darwin && "$BUILD_COMMAND" != prune && "$BUILD_COMMAND" != report ]]; then
+    source "$SCRIPT_DIR/lib/macos-sdk.sh"
+    resolve_macos_sdk "macos-$(uname -m)"
+fi
 TENTAFLOW_PYTHON=$(bash "$SCRIPT_DIR/ensure-python.sh")
 export TENTAFLOW_PYTHON
 exec "$TENTAFLOW_PYTHON" "$SCRIPT_DIR/cargo-build.py" "$BUILD_COMMAND" "$@"

@@ -14,12 +14,58 @@ import tarfile
 import tempfile
 import unittest
 import os
+import sys
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location("workspace_export", ROOT / "scripts/export-workspace.py")
 EXPORT = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(EXPORT)
+
+
+@unittest.skipUnless(os.name == "posix", "Bash interpreter discovery is used on Unix")
+class PythonDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="tentaflow python discovery ")
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+        self.bash = shutil.which("bash")
+        self.environment = dict(os.environ, PATH=str(self.directory))
+        self.environment.pop("TENTAFLOW_PYTHON", None)
+
+    def resolve(self):
+        result = subprocess.run(
+            [self.bash, str(ROOT / "scripts/ensure-python.sh")],
+            env=self.environment, capture_output=True, text=True, check=True,
+        )
+        python = Path(result.stdout.strip())
+        self.assertTrue(python.samefile(sys.executable))
+        return python
+
+    def test_versioned_python_without_generic_command(self):
+        (self.directory / f"python3.{sys.version_info.minor}").symlink_to(sys.executable)
+        self.resolve()
+
+    def test_explicit_interpreter_outside_path(self):
+        self.environment["TENTAFLOW_PYTHON"] = sys.executable
+        self.resolve()
+
+    def test_generic_supported_interpreter(self):
+        (self.directory / "python3").symlink_to(sys.executable)
+        self.resolve()
+
+    def test_old_system_python_does_not_hide_supported_interpreter(self):
+        system_python = Path("/usr/bin/python3")
+        if not system_python.exists():
+            self.skipTest("No system Python installed")
+        version = subprocess.check_output(
+            [str(system_python), "-c", "import sys; print(sys.version_info.minor)"], text=True,
+        )
+        if int(version) >= 11:
+            self.skipTest("System Python already meets the requirement")
+        (self.directory / "python3").symlink_to(system_python)
+        (self.directory / f"python3.{sys.version_info.minor}").symlink_to(sys.executable)
+        self.resolve()
 
 
 class ExportTests(unittest.TestCase):
