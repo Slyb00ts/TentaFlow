@@ -64,6 +64,31 @@ pub fn plain_image_tag(manifest: &ServiceManifest) -> String {
     )
 }
 
+/// Where a container finds the bearer of an engine with `local_bearer`.
+#[cfg(feature = "docker")]
+const CONTAINER_CREDENTIAL_FILE: &str = "/run/tentaflow/credential";
+
+/// The device nodes the manifest gives its container.
+#[cfg(feature = "docker")]
+fn docker_cfg_devices(manifest: &ServiceManifest) -> &[String] {
+    manifest
+        .deploy
+        .docker
+        .as_ref()
+        .map_or(&[], |docker| docker.devices.as_slice())
+}
+
+/// The manifest's device nodes this host has: one manifest serves a machine
+/// with an AMD card and one without, and Docker refuses a node that is absent.
+#[cfg(feature = "docker")]
+fn host_devices(declared: &[String]) -> Vec<String> {
+    declared
+        .iter()
+        .filter(|node| std::path::Path::new(node).exists())
+        .cloned()
+        .collect()
+}
+
 pub struct DockerDeploy {
     manifest: ServiceManifest,
     user_config: serde_json::Value,
@@ -1017,6 +1042,7 @@ mod backend {
         binds: &[(PathBuf, String, bool)],
         labels: &HashMap<String, String>,
         gpu: GpuSelection,
+        devices: &[String], // host device nodes, as `docker run --device`
         distributed: Option<DistributedDockerOpts>,
         sandbox: Option<crate::deploy::docker::SandboxLimits>,
     ) -> DeployResult<String> {
@@ -1095,6 +1121,18 @@ mod backend {
             }),
             ..Default::default()
         };
+        if !devices.is_empty() {
+            host_config.devices = Some(
+                devices
+                    .iter()
+                    .map(|node| bollard::models::DeviceMapping {
+                        path_on_host: Some(node.clone()),
+                        path_in_container: Some(node.clone()),
+                        cgroup_permissions: Some("rwm".to_string()),
+                    })
+                    .collect(),
+            );
+        }
         // Distributed (multi-node TP): swap to host-networking + RDMA passthrough.
         if let Some(opts) = &distributed {
             use bollard::models::{DeviceMapping, ResourcesUlimits};
@@ -1629,6 +1667,24 @@ impl DeployStrategy for DockerDeploy {
         if let Some(served) = super::resolve_served_model_name(&self.manifest, &self.user_config) {
             env.insert("SERVED_MODEL_NAME".into(), served);
         }
+        if let Some(voice) = super::preset_in_use(&self.manifest, &self.user_config)
+            .and_then(|preset| preset.voice.clone())
+        {
+            env.insert("TENTAFLOW_VOICE".into(), voice);
+        }
+        // An engine that answers no route without a bearer reads it from a
+        // file: the host's file is mounted read-only and named in the env.
+        let local_bearer = if self.manifest.engine.local_bearer {
+            let (file, bearer) =
+                crate::services::local_bearer::mint(&self.manifest.engine.id, host_http)?;
+            env.insert(
+                crate::services::local_bearer::CREDENTIAL_FILE_ENV.into(),
+                CONTAINER_CREDENTIAL_FILE.into(),
+            );
+            Some((file, bearer))
+        } else {
+            None
+        };
         // Edytowalna komenda z wizarda (Override): entrypoint wykrywa
         // ENGINE_LAUNCH_CMD i odpala je verbatim przez `sh -c` (placeholdery
         // $MODEL/$PORT rozwija powloka z env powyzej), pomijajac budowane argi.
@@ -1788,6 +1844,9 @@ impl DeployStrategy for DockerDeploy {
                 false,
             ),
         ];
+        if let Some((file, _)) = &local_bearer {
+            binds.push((file.clone(), CONTAINER_CREDENTIAL_FILE.to_string(), true));
+        }
         // Engine model files live ONCE on the host (`engine_assets_dir`) and are
         // bind-mounted read-only; the image never carries them.
         binds.extend(super::required_assets::container_binds(&self.manifest)?);
@@ -2033,6 +2092,7 @@ impl DeployStrategy for DockerDeploy {
             &binds,
             &labels,
             gpu,
+            &host_devices(docker_cfg_devices(&self.manifest)),
             distributed_opts,
             sandbox,
         )
@@ -2113,6 +2173,7 @@ impl DeployStrategy for DockerDeploy {
                 ],
                 status_report_interval: std::time::Duration::from_secs(30),
                 log_sink: self.log_sink.clone(),
+                bearer: local_bearer.as_ref().map(|(_, bearer)| bearer.clone()),
                 // Brak hard timeoutu — docker container exit (CUDA OOM,
                 // OOMKilled przez kernel cgroups itp.) flag'uje jako
                 // Failed natychmiast. Bez timeoutu zeby duze modele
@@ -2273,6 +2334,20 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    /// A manifest names the nodes of a card its engine drives; a host without
+    /// that card must still start the container, and Docker refuses a node
+    /// that is absent.
+    #[cfg(feature = "docker")]
+    #[test]
+    fn only_the_device_nodes_the_host_has_are_given() {
+        let declared = [
+            "/dev/null".to_string(),
+            "/dev/a-node-no-host-has".to_string(),
+        ];
+        assert_eq!(host_devices(&declared), ["/dev/null".to_string()]);
+        assert!(host_devices(&[]).is_empty());
+    }
+
     // ---- GPU selection / passthrough resolution (direct-http migration) ----
 
     #[cfg(feature = "docker")]
@@ -2421,6 +2496,9 @@ mod tests {
                 dgx_spark: None,
                 cluster_capable: None,
                 preset_only: None,
+                local_bearer: false,
+                accepted_request_fields: None,
+                transcription_wav: false,
                 cluster_launch: None,
                 api: ApiKind::OpenaiCompatible,
                 version: "0".into(),

@@ -129,6 +129,16 @@ export function isManagedCliAgent(service) {
     && service?.deploy?.native?.runtime === 'managed-cli';
 }
 
+/// A preset that names a card class (`requires_gpu`) fits a host that reports
+/// such a card. `host.gpuClasses` comes from the node's own detection; a
+/// cluster reports the classes every member has. A preset that names none fits
+/// wherever its engine does.
+export function presetFitsHost(preset, host) {
+  const want = preset?.requires_gpu;
+  if (!want) return true;
+  return Array.isArray(host?.gpuClasses) && host.gpuClasses.includes(want);
+}
+
 export function isEngineCompatible(service, hostOs, host) {
   if (!service) return false;
   // Cluster target ma os=null (heterogeniczne wezly) — nie filtrujemy po OS,

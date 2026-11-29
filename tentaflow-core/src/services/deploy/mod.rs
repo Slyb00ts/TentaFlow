@@ -583,6 +583,12 @@ pub async fn deploy(
         service_id: Some(job.service_id),
     });
 
+    preset_gpu_gate(
+        manifest,
+        user_config,
+        crate::mesh::gpu_class::local_machine_has,
+    )?;
+
     if let Some(s) = &sink {
         s.info(&format!(
             "[prepare] engine={} method={}",
@@ -1038,6 +1044,12 @@ pub async fn stop(
         crate::services::model_residency::unload_engine(&svc.category, &svc.engine_id).await;
     }
 
+    // The bearer minted for this start dies with the process it was handed to;
+    // the next start mints its own.
+    if let Some(port) = svc.runtime_port {
+        crate::services::local_bearer::forget(&svc.engine_id, port);
+    }
+
     // NIE zwalniamy portow przy stop(). Port to permanentny atrybut serwisu
     // — przyznany przy `deploy()`, zwalniany dopiero przy delete (gdy row
     // znika z DB). Restart / pause / crash zostawia port w `leased`,
@@ -1478,6 +1490,9 @@ pub struct SmartProbeConfig {
     /// `log_sink` so the dashboard sees progress.
     pub status_report_interval: std::time::Duration,
     pub log_sink: Option<LogSink>,
+    /// Bearer the readiness requests carry, for an engine that answers no
+    /// route without one (`[engine] local_bearer`). `None` probes anonymously.
+    pub bearer: Option<String>,
     /// Opcjonalny hard ceiling czasu warmupu. `None` = no timeout (default
     /// zachowanie — duze modele 70B+ moga ladowac 10-30 min). Operator
     /// moze ustawic explicit deadline (np. dla CI/CD) — po przekroczeniu
@@ -1543,7 +1558,11 @@ where
         }
 
         for url in &cfg.readiness_urls {
-            if let Ok(resp) = client.get(url).send().await {
+            let mut request = client.get(url);
+            if let Some(bearer) = &cfg.bearer {
+                request = request.bearer_auth(bearer);
+            }
+            if let Ok(resp) = request.send().await {
                 if resp.status().is_success() {
                     return SmartProbeOutcome::Ready;
                 }
@@ -1737,6 +1756,37 @@ pub(crate) fn resolve_model_repo(
         .find(|p| p.recommended)
         .unwrap_or(&manifest.model_presets[0]);
     Some(chosen.repo.clone())
+}
+
+/// The preset whose model this deploy serves: the selected preset, unless the
+/// deploy names a model of its own, which is then no preset's.
+pub(crate) fn preset_in_use<'a>(
+    manifest: &'a ServiceManifest,
+    user_config: &serde_json::Value,
+) -> Option<&'a crate::services::manifest::ModelPreset> {
+    let preset = resolve_selected_preset(manifest, user_config)?;
+    (resolve_model_repo(manifest, user_config).as_deref() == Some(preset.repo.as_str()))
+        .then_some(preset)
+}
+
+/// Refuses a preset that names a card class (`requires_gpu`) on a machine with
+/// no such card. The catalog hides the tile there; a request that arrives anyway
+/// must not start an engine that can only fail at its model load.
+fn preset_gpu_gate(
+    manifest: &ServiceManifest,
+    user_config: &serde_json::Value,
+    machine_has: impl Fn(&str) -> bool,
+) -> DeployResult<()> {
+    let Some(preset) = preset_in_use(manifest, user_config) else {
+        return Ok(());
+    };
+    match preset.requires_gpu.as_deref() {
+        Some(class) if !machine_has(class) => Err(DeployError::Manifest(format!(
+            "model preset '{}' needs a GPU of class '{}' and this node has none",
+            preset.id, class
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Resolves the `[[model_preset]]` selected for this deploy, mirroring
@@ -2088,6 +2138,9 @@ pub(crate) fn build_endpoint_url(host: &str, port: u16, api: ApiKind) -> String 
 }
 
 #[cfg(test)]
+mod tentaforge_live_tests;
+
+#[cfg(test)]
 mod build_endpoint_url_tests {
     use super::*;
 
@@ -2150,6 +2203,9 @@ mod apply_parameters_deploy_tests {
             dgx_spark: None,
             cluster_capable: None,
             preset_only: None,
+            local_bearer: false,
+            accepted_request_fields: None,
+            transcription_wav: false,
             cluster_launch: None,
             api: ApiKind::OpenaiCompatible,
             version: "0.1.0".into(),
@@ -2440,6 +2496,9 @@ mod hf_token_gate_tests {
             dgx_spark: None,
             cluster_capable: None,
             preset_only: None,
+            local_bearer: false,
+            accepted_request_fields: None,
+            transcription_wav: false,
             cluster_launch: None,
             api,
             version: "0.1.0".into(),
@@ -2522,6 +2581,33 @@ mod hf_token_gate_tests {
             native_source_hash: String::new(),
             required_assets: Vec::new(),
         }
+    }
+
+    /// A preset that names a card class deploys only where the machine has
+    /// such a card; a deploy that names its own model is not the preset's.
+    #[test]
+    fn a_preset_with_a_card_class_is_refused_without_such_a_card() {
+        let gated: ModelPreset = serde_json::from_value(json!({
+            "id": "qwen-mxfp4",
+            "display_name": "Qwen",
+            "repo": "qwen3.8-27b-mxfp4",
+            "requires_gpu": "amd-rdna4",
+        }))
+        .expect("ModelPreset");
+        let m = manifest(Some(ResourceKind::Ai), Some(true), vec![gated]);
+        let selected = json!({ "model_preset_id": "qwen-mxfp4" });
+
+        let refusal = preset_gpu_gate(&m, &selected, |_| false).unwrap_err();
+        assert!(
+            matches!(&refusal, DeployError::Manifest(text)
+                if text.contains("qwen-mxfp4") && text.contains("amd-rdna4")),
+            "{refusal}"
+        );
+        assert!(preset_gpu_gate(&m, &selected, |class| class == "amd-rdna4").is_ok());
+        assert!(preset_gpu_gate(&m, &json!({ "model_repo": "another/model" }), |_| false).is_ok());
+
+        let open = manifest(Some(ResourceKind::Ai), Some(true), vec![preset("a/b")]);
+        assert!(preset_gpu_gate(&open, &json!({}), |_| false).is_ok());
     }
 
     #[test]
@@ -3161,6 +3247,9 @@ mod tests {
                 dgx_spark: None,
                 cluster_capable: None,
                 preset_only: None,
+                local_bearer: false,
+                accepted_request_fields: None,
+                transcription_wav: false,
                 cluster_launch: None,
                 api: ApiKind::OpenaiCompatible,
                 version: "0.0.1".into(),
@@ -3188,6 +3277,8 @@ mod tests {
                 quantization: None,
                 recommended: true,
                 featured: false,
+                requires_gpu: None,
+                voice: None,
                 service_surfaces: None,
                 input_modalities: None,
                 output_modalities: None,
@@ -3246,6 +3337,7 @@ mod tests {
             readiness_urls: vec![format!("{}/v1/models", server.uri())],
             status_report_interval: Duration::from_secs(60),
             log_sink: None,
+            bearer: None,
             max_wait: None,
         };
         let alive = AtomicBool::new(true);
@@ -3269,6 +3361,7 @@ mod tests {
             readiness_urls: vec!["http://127.0.0.1:1/health".to_string()],
             status_report_interval: Duration::from_secs(60),
             log_sink: None,
+            bearer: None,
             max_wait: None,
         };
         let outcome = smart_health_probe(cfg, || async { Some(Some(137)) }).await;
@@ -3290,6 +3383,7 @@ mod tests {
             readiness_urls: vec!["http://127.0.0.1:1/health".to_string()],
             status_report_interval: Duration::from_secs(60),
             log_sink: None,
+            bearer: None,
             max_wait: Some(Duration::from_millis(800)),
         };
         let outcome = smart_health_probe(cfg, || async { None }).await;

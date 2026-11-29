@@ -87,11 +87,9 @@ impl BackendHandle {
     /// trafial na zwolniony port (zombie z poprzedniego attempta).
     pub fn endpoint_signature(&self) -> String {
         match self {
-            BackendHandle::Http(client) => format!(
-                "http:{}{}",
-                client.url(),
-                if client.has_api_key() { "#auth" } else { "" }
-            ),
+            BackendHandle::Http(client) => {
+                format!("http:{}{}", client.url(), client.auth_marker())
+            }
             BackendHandle::Quic(h) => format!("quic:{}", h.config.url),
             BackendHandle::Embedded {
                 engine_id,
@@ -286,6 +284,11 @@ pub fn build_handle(
                 svc.request_time_parameters.clone(),
             )
             .map_err(|e| anyhow!("BackendClient init failed: {}", e))?
+            .for_engine(
+                crate::services::manifest::registry()
+                    .by_id(&svc.engine_id)
+                    .map(|manifest| &manifest.engine),
+            )
             .with_limiter(limiter_for(&svc.node_id, svc.id));
             Ok(BackendHandle::Http(Arc::new(client)))
         }
@@ -478,6 +481,34 @@ mod tests {
             cluster_deployment_id: String::new(),
             cluster_coordinator_node_id: String::new(),
         }
+    }
+
+    /// An engine respawned on its port answers a new bearer, so the handle
+    /// built with the old one must read as another handle to the supervisor's
+    /// reconcile, which rebuilds only on a signature that differs.
+    #[test]
+    fn a_handle_built_with_another_key_has_another_signature() {
+        let mut svc = embedded_svc(7, "nodeA", "served-model");
+        svc.deploy_method = "native_binary".to_string();
+        svc.transport = "http_direct".to_string();
+        svc.endpoint_url = Some("http://127.0.0.1:9".to_string());
+        let creds = |key: &str| ExternalProviderCreds {
+            api_key: key.to_string(),
+            request_format: None,
+            endpoint_override: None,
+        };
+        let desired = |key: &str| {
+            crate::services::supervisor::handle_endpoint_signature(&svc, Some(&creds(key)))
+        };
+
+        let cache = LiveHandlesCache::new();
+        cache
+            .upsert_service_info(&svc, Some(creds("first-bearer")))
+            .unwrap();
+        let built = cache.get("nodeA", 7).expect("seeded").endpoint_signature();
+        assert_eq!(built, desired("first-bearer"));
+        assert_ne!(built, desired("second-bearer"));
+        assert!(!built.contains("first-bearer"), "{built}");
     }
 
     #[test]

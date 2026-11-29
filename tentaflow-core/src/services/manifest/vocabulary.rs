@@ -17,5 +17,8 @@ pub const VALID_SERVICE_SURFACES: &[&str] = &[
     "depth",
     "camera_cv",
 ];
+/// Card classes a model preset may name in `requires_gpu`; a node reports the
+/// class of each of its cards (`mesh::gpu_class`).
+pub const VALID_GPU_CLASSES: &[&str] = &["amd-rdna4"];
 pub const VALID_INPUT_MODALITIES: &[&str] = &["text", "image", "audio"];
 pub const VALID_OUTPUT_MODALITIES: &[&str] = &["text", "audio", "embedding", "image"];

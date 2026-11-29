@@ -57,6 +57,21 @@ pub struct RequiredAsset {
     pub env_var: Option<String>,
 }
 
+/// Top-level request fields an engine accepts, per API surface. A surface left
+/// out is sent unfiltered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcceptedRequestFields {
+    /// `/v1/chat/completions`.
+    #[serde(default)]
+    pub chat: Option<Vec<String>>,
+    /// `/v1/embeddings`.
+    #[serde(default)]
+    pub embeddings: Option<Vec<String>>,
+    /// `/v1/audio/speech`.
+    #[serde(default)]
+    pub speech: Option<Vec<String>>,
+}
+
 /// `[engine]` section with catalog metadata.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Engine {
@@ -109,6 +124,22 @@ pub struct Engine {
     /// duplicate of its own preset.
     #[serde(default)]
     pub preset_only: Option<bool>,
+    /// `true` for a local engine that asks for a bearer on every route. A deploy
+    /// then mints one per start and hands it over as an owner-only file named by
+    /// `TENTAFLOW_CREDENTIAL_FILE`; readiness and health probes and every
+    /// request to the service carry it (`services::local_bearer`).
+    #[serde(default)]
+    pub local_bearer: bool,
+    /// The request fields the engine accepts, for an engine that refuses a
+    /// request carrying a field it does not act on instead of ignoring it.
+    /// The client drops every other top-level field before sending. `None`
+    /// sends requests as they are.
+    #[serde(default)]
+    pub accepted_request_fields: Option<AcceptedRequestFields>,
+    /// The engine reads WAV alone: an upload to transcribe is decoded and sent
+    /// as 16 kHz mono 16-bit WAV, whatever format the caller uploaded.
+    #[serde(default)]
+    pub transcription_wav: bool,
     /// Multi-node launch mode for cluster deploy. `None`/"ray" = Ray GCS on the
     /// head + `vllm serve --distributed-executor-backend ray` exec'd on the head
     /// once every worker joined. "vllm-mp" = vLLM native multi-node
@@ -330,7 +361,7 @@ pub enum Category {
 // Wire-string allow-lists live in `vocabulary.rs` so build.rs can `include!`
 // the same source. Re-export here keeps existing call sites unchanged.
 pub use super::vocabulary::{
-    VALID_INPUT_MODALITIES, VALID_OUTPUT_MODALITIES, VALID_SERVICE_SURFACES,
+    VALID_GPU_CLASSES, VALID_INPUT_MODALITIES, VALID_OUTPUT_MODALITIES, VALID_SERVICE_SURFACES,
 };
 
 impl Category {
@@ -580,6 +611,12 @@ pub struct DockerDeploy {
     /// zaladowac (odpowiednik ComfyUI `checkpoint_file`).
     #[serde(default)]
     pub gguf_model_mount: bool,
+    /// Device nodes of the host the container is given, as `docker run
+    /// --device` (a directory gives every node in it). For an engine that
+    /// drives a card through its kernel driver's own nodes, with no vendor
+    /// container runtime. A node the host does not have is left out.
+    #[serde(default)]
+    pub devices: Vec<String>,
 }
 
 /// Build-args specyficzne dla jednej architektury GPU (sekcja
@@ -705,6 +742,16 @@ pub struct ModelPreset {
     /// engine-id-keyed routing changes are needed.
     #[serde(default)]
     pub featured: bool,
+    /// The card class this model runs on (`VALID_GPU_CLASSES`). The catalog
+    /// offers the preset only on a node that reports such a card and the node
+    /// refuses its deploy without one. `None` runs wherever its engine does.
+    #[serde(default)]
+    pub requires_gpu: Option<String>,
+    /// The voice this preset speaks with, for an engine whose one model has
+    /// several. A native launcher receives it as `TENTAFLOW_VOICE` and makes it
+    /// the engine's default voice.
+    #[serde(default)]
+    pub voice: Option<String>,
     #[serde(default)]
     pub service_surfaces: Option<Vec<String>>,
     #[serde(default)]

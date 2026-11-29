@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# =============================================================================
+# File: llm/native/tentaforge/server — native launcher of the TentaForge engine.
+# Purpose: fetch the engine's newest public source, build `tenta` when that
+#          source moved, and exec `tenta serve` (OpenAI-compatible HTTP).
+#          `server --update` does the fetch and the build alone (the image's
+#          build bakes an engine in with it).
+#          Spawned by BinaryDeploy, and the entrypoint of the engine's image
+#          (llm/docker/tentaforge), with env: PORT, MODEL (an id of the
+#          engine's own model catalogue, or a path), SERVED_MODEL_NAME,
+#          TENTAFLOW_CREDENTIAL_FILE, TENTAFLOW_VOICE (a preset's voice),
+#          TENTAFORGE_BACKEND, TENTAFORGE_DEVICES, TENTAFORGE_VRAM,
+#          TENTAFORGE_RAM, TENTAFORGE_BIND (the address to listen on, loopback
+#          unless the image says otherwise), HF_TOKEN.
+#          The engine reads no setting from the environment, so every value
+#          becomes a command-line word here. One launcher serves every category
+#          (llm, embeddings, reranker, stt, tts): the engine tells a text model,
+#          a Whisper model and a voice apart by the model itself.
+# =============================================================================
+
+set -eo pipefail
+
+log() { echo "[tentaforge] $*"; }
+die() { log "FATAL: $*"; exit 1; }
+
+# The build lives outside the containers tree, which is wiped on re-extraction.
+TENTAFORGE_HOME="${TENTAFORGE_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/tentaflow/tentaforge}"
+SRC_DIR="$TENTAFORGE_HOME/src"
+BUILT_MARK="$TENTAFORGE_HOME/built-commit"
+TENTAFORGE_REPO="${TENTAFORGE_REPO:-https://github.com/Slyb00ts/TentaForge}"
+TENTAFORGE_REF="${TENTAFORGE_REF:-main}"
+SERVER_BIN="$SRC_DIR/runtime/target/release/tenta"
+
+# Brings the source to the newest commit of the ref and builds it when it moved.
+update() {
+  command -v git >/dev/null 2>&1 || die "git is required to fetch the engine"
+  if [[ ! -d "$SRC_DIR/.git" ]]; then
+    log "clone $TENTAFORGE_REPO ($TENTAFORGE_REF) -> $SRC_DIR"
+    git clone --depth 1 --branch "$TENTAFORGE_REF" "$TENTAFORGE_REPO" "$SRC_DIR"
+  elif git -C "$SRC_DIR" fetch --quiet --depth 1 origin "$TENTAFORGE_REF"; then
+    git -C "$SRC_DIR" checkout --quiet --detach FETCH_HEAD
+  elif [[ -x "$SERVER_BIN" ]]; then
+    # A node without network still starts the engine it already built.
+    log "the source could not be fetched; starting the engine built earlier"
+    return
+  else
+    die "the source could not be fetched and no engine is built"
+  fi
+  local head
+  head="$(git -C "$SRC_DIR" rev-parse HEAD)"
+  if [[ ! -x "$SERVER_BIN" || "$(cat "$BUILT_MARK" 2>/dev/null)" != "$head" ]]; then
+    command -v cargo >/dev/null 2>&1 || die "cargo (Rust) is required to build the engine"
+    log "build tenta at $head"
+    cargo build --release --locked -p tenta --manifest-path "$SRC_DIR/runtime/Cargo.toml"
+    [[ -x "$SERVER_BIN" ]] || die "the build produced no tenta binary"
+    echo "$head" > "$BUILT_MARK"
+  fi
+}
+
+mkdir -p "$TENTAFORGE_HOME"
+if [[ "${1:-}" == "--update" ]]; then
+  update
+  exit 0
+fi
+
+: "${PORT:?PORT is not set}"
+: "${MODEL:?MODEL is not set}"
+SERVED_MODEL_NAME="${SERVED_MODEL_NAME:-$MODEL}"
+
+# One update at a time: every TentaForge service of a node shares this source
+# and build, and several start together when the node boots. The lock is the
+# system's own on a file, so a launcher that dies holds nothing.
+case "$(uname -s)" in
+  Linux)  flock "$TENTAFORGE_HOME/update.lock" "$0" --update ;;
+  Darwin) lockf -k "$TENTAFORGE_HOME/update.lock" "$0" --update ;;
+  *)      die "the launcher runs on Linux and macOS" ;;
+esac
+log "engine: $("$SERVER_BIN" --version) ($(cat "$BUILT_MARK"))"
+
+# --- Words ---------------------------------------------------------------------
+ARGS=(--model "$SERVED_MODEL_NAME=$MODEL")
+
+BACKEND="${TENTAFORGE_BACKEND:-auto}"
+[[ "$BACKEND" != "auto" ]] && ARGS+=(--backend "$BACKEND")
+[[ -n "${TENTAFORGE_DEVICES:-}" ]] && ARGS+=(--devices "$TENTAFORGE_DEVICES")
+[[ -n "${TENTAFORGE_VRAM:-}" ]] && ARGS+=(--vram "$TENTAFORGE_VRAM")
+[[ -n "${TENTAFORGE_RAM:-}" ]] && ARGS+=(--ram "$TENTAFORGE_RAM")
+# The style a request that names no voice speaks with.
+[[ -n "${TENTAFLOW_VOICE:-}" ]] && ARGS+=(--voice "$TENTAFLOW_VOICE")
+
+ARGS+=(serve --bind "${TENTAFORGE_BIND:-127.0.0.1}:$PORT" --no-ui)
+
+# Every route of the engine asks for a bearer. TentaFlow names the file that
+# holds it; started by hand, the engine mints one and prints it
+# (`tenta serve credential=<token>`).
+if [[ -n "${TENTAFLOW_CREDENTIAL_FILE:-}" ]]; then
+  [[ -r "$TENTAFLOW_CREDENTIAL_FILE" ]] || die "cannot read $TENTAFLOW_CREDENTIAL_FILE"
+  CREDENTIAL="$TENTAFLOW_CREDENTIAL_FILE"
+  if [[ ! -O "$CREDENTIAL" ]]; then
+    # The engine takes a file its own user owns and nobody else reads; a file
+    # mounted into a container keeps the owner it has on the host.
+    CREDENTIAL="$(mktemp)"
+    cat "$TENTAFLOW_CREDENTIAL_FILE" > "$CREDENTIAL"
+    chmod 0600 "$CREDENTIAL"
+  fi
+  ARGS+=(--credential-file "$CREDENTIAL")
+fi
+
+log "exec tenta ${ARGS[*]}"
+exec "$SERVER_BIN" "${ARGS[@]}"

@@ -257,7 +257,7 @@ fn move_master_key_out_of_documents(
 /// Creates the key file with owner-only access from the first byte: a plain
 /// write followed by chmod leaves it world-readable for an instant, and for
 /// good if the chmod fails.
-fn write_new_key_file(path: &std::path::Path, key_hex: &str) -> anyhow::Result<()> {
+pub(crate) fn write_new_key_file(path: &std::path::Path, key_hex: &str) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
         use std::io::Write;

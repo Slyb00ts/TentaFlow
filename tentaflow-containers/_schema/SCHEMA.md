@@ -115,6 +115,9 @@ recommended = true                         # OPTIONAL, default false
 | `requires_model` | bool | nie | Wymusza pokazanie lub ukrycie kroku wyboru modelu w wizardzie. |
 | `gpu_supported` | bool | nie | Pozwala ukryć krok wyboru GPU dla silników, które nigdy nie używają GPU. |
 | `dgx_spark` | bool | nie | Tri-state gate dla NVIDIA DGX Spark (GB10, sm_121a). `true` = silnik pokazuje się TYLKO na Sparku (np. `vllm-spark`); `false` = silnik jest UKRYTY na Sparku (np. zwykły `vllm`, którego PyPI wheels sm_120 max crashują na sm_121); brak = bez ograniczenia. Detekcja: aarch64 + GPU name zawierający `GB10`. |
+| `local_bearer` | bool | nie | The engine answers no route without a bearer. A deploy mints one per start, hands it to the process as the file named by `TENTAFLOW_CREDENTIAL_FILE` and sends it with every probe and request. |
+| `accepted_request_fields` | table | nie | For an engine that refuses a request carrying a field it does not act on: the top-level fields it accepts, per surface (`chat`, `embeddings`, `speech`, each a list of names). Every other field is dropped before sending; a surface left out is sent as it is. |
+| `transcription_wav` | bool | nie | The engine reads WAV alone: an upload to transcribe is decoded and sent as 16 kHz mono 16-bit WAV. |
 | `default_port` | u16 (1–65535) | tak | Domyślny port silnika. |
 | `api` | enum | tak | Protokół API. Patrz lista poniżej. |
 | `version` | string | tak | Wersja referencyjna silnika. |
@@ -144,6 +147,7 @@ Manifest **musi mieć przynajmniej jedną** sekcję deploy: `[deploy.docker]`, `
 | `transport` | enum `sidecar-quic` / `direct-http` | tak | Jak TentaFlow rozmawia z kontenerem w runtime. |
 | `download_image` | string | nie | Referencja OCI prebuilt image (Pro feature). |
 | `download_size_mb` | u64 | nie | Rozmiar do pobrania (informacyjnie). |
+| `devices` | array string | nie | Device nodes of the host the container is given, as `docker run --device` (a directory gives every node in it). For an engine that drives a card through its kernel driver's own nodes with no vendor container runtime (an AMD card: `/dev/kfd`, `/dev/dri`). A node the host does not have is left out, so one manifest serves a machine with such a card and one without. |
 
 Dokładnie jedno z pól `context_path` albo `compose_path` musi być ustawione.
 
@@ -205,6 +209,8 @@ Lista rekomendowanych modeli dla silnika. Zero lub więcej bloków na plik.
 | `repo` | string | tak | Repo HuggingFace, URL GGUF, repo MLX itp. |
 | `quantization` | string | nie | Np. `"Q4_K_M"`, `"fp16"`, `"int4"`. |
 | `recommended` | bool | nie | Default `false`. Zwykle jeden preset na silnik powinien być `true`. |
+| `voice` | string | nie | The voice this preset speaks with, for an engine whose one model has several. A native launcher receives it as `TENTAFLOW_VOICE`. |
+| `requires_gpu` | enum | nie | The card class this model runs on: `amd-rdna4` (a card whose amdgpu driver reports an RDNA4 target, gfx1200 or gfx1201). The catalog offers the preset only on a node that reports such a card and the node refuses its deploy without one. |
 
 ---
 

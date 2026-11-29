@@ -1528,6 +1528,17 @@ mod services_manifest_build {
         },
     }
 
+    /// Mirror of runtime `AcceptedRequestFields`.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct AcceptedRequestFields {
+        #[serde(default)]
+        pub chat: Option<Vec<String>>,
+        #[serde(default)]
+        pub embeddings: Option<Vec<String>>,
+        #[serde(default)]
+        pub speech: Option<Vec<String>>,
+    }
+
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct Engine {
         pub id: String,
@@ -1566,6 +1577,15 @@ mod services_manifest_build {
         /// silnika i pokazuje wylacznie jego kafelki modeli.
         #[serde(default)]
         pub preset_only: Option<bool>,
+        /// Mirror of runtime `Engine.local_bearer`.
+        #[serde(default)]
+        pub local_bearer: bool,
+        /// Mirror of runtime `Engine.accepted_request_fields`.
+        #[serde(default)]
+        pub accepted_request_fields: Option<AcceptedRequestFields>,
+        /// Mirror of runtime `Engine.transcription_wav`.
+        #[serde(default)]
+        pub transcription_wav: bool,
         pub default_port: u16,
         pub api: ApiKind,
         pub version: String,
@@ -1672,6 +1692,9 @@ mod services_manifest_build {
         pub default_build_args: BTreeMap<String, String>,
         #[serde(default)]
         pub arch_variants: BTreeMap<String, DockerArchVariant>,
+        /// Mirror of runtime `DockerDeploy.devices`.
+        #[serde(default)]
+        pub devices: Vec<String>,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1746,6 +1769,12 @@ mod services_manifest_build {
         /// model) while reusing the parent engine's deploy path.
         #[serde(default)]
         pub featured: bool,
+        /// Mirror of runtime `ModelPreset.requires_gpu`.
+        #[serde(default)]
+        pub requires_gpu: Option<String>,
+        /// Mirror of runtime `ModelPreset.voice`.
+        #[serde(default)]
+        pub voice: Option<String>,
         /// Per-preset overrides for the three capability axes. Same
         /// semantics as on `Engine` — `None` falls through to engine
         /// then category defaults; explicit empty list is rejected.
@@ -2005,6 +2034,13 @@ mod services_manifest_build {
             &mut errors,
         );
         for preset in &manifest.model_presets {
+            validate_enum_list(
+                "model_preset.requires_gpu",
+                eid,
+                preset.requires_gpu.as_ref().map(std::slice::from_ref),
+                VALID_GPU_CLASSES,
+                &mut errors,
+            );
             validate_enum_list(
                 "model_preset.service_surfaces",
                 eid,

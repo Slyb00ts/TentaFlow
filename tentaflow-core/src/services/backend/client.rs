@@ -85,6 +85,12 @@ pub struct BackendClient {
     ///     `request_override = true`; konsumowane przez embedded loader, nie
     ///     przez BackendClient (dla HTTP/QUIC trafia przez python_request).
     request_overrides: tentaflow_protocol::RequestTimeParameters,
+    /// The request fields the engine behind this client accepts
+    /// (`[engine.accepted_request_fields]`); `None` sends requests as they are.
+    accepted_fields: Option<crate::services::manifest::AcceptedRequestFields>,
+    /// The engine reads WAV alone (`[engine] transcription_wav`): an upload is
+    /// decoded and sent as 16 kHz mono WAV.
+    transcription_wav: bool,
 
     /// In-flight limit of the service this client talks to. Comes from the
     /// node-global map (`services::limiter`), so rebuilding the client does not
@@ -220,6 +226,19 @@ fn polygon_bbox(points: Option<&Vec<serde_json::Value>>) -> [f32; 4] {
     }
 }
 
+/// The part of an HTTP handle's signature that names its key: empty for no key,
+/// else a digest of it. A handle built with another key is another handle (an
+/// engine respawned on its port answers a new bearer), and the key itself is in
+/// no signature or log.
+pub(crate) fn auth_marker(api_key: &str) -> String {
+    use sha2::Digest;
+    if api_key.is_empty() {
+        return String::new();
+    }
+    let digest = sha2::Sha256::digest(api_key.as_bytes());
+    format!("#auth:{}", hex::encode(&digest[..8]))
+}
+
 impl BackendClient {
     /// Tworzy nowy backend client.
     ///
@@ -349,6 +368,8 @@ impl BackendClient {
             parse_url,
             infer_url,
             request_overrides,
+            accepted_fields: None,
+            transcription_wav: false,
             limiter: None,
             codex_creds: tokio::sync::RwLock::new(None),
         })
@@ -357,6 +378,29 @@ impl BackendClient {
     #[cfg(test)]
     pub(crate) fn circuit_breaker(&self) -> &CircuitBreaker {
         &self.circuit_breaker
+    }
+
+    /// Takes what the manifest of the engine behind this client says about
+    /// its requests: the fields it accepts (the rest is dropped before a
+    /// request is sent) and whether it reads WAV alone.
+    pub fn for_engine(mut self, engine: Option<&crate::services::manifest::Engine>) -> Self {
+        self.accepted_fields = engine.and_then(|engine| engine.accepted_request_fields.clone());
+        self.transcription_wav = engine.is_some_and(|engine| engine.transcription_wav);
+        self
+    }
+
+    /// Drops every top-level field of `body` outside `accepted`. The engine
+    /// refuses a request carrying a field it does not act on, and the fields a
+    /// caller may send are a superset of any one engine's.
+    fn retain_accepted(body: &mut serde_json::Value, accepted: Option<&[String]>) {
+        let (Some(accepted), Some(fields)) = (accepted, body.as_object_mut()) else {
+            return;
+        };
+        fields.retain(|name, _| accepted.iter().any(|kept| kept == name));
+    }
+
+    fn accepted_chat_fields(&self) -> Option<&[String]> {
+        self.accepted_fields.as_ref()?.chat.as_deref()
     }
 
     /// Attaches the in-flight limit of the service this client talks to.
@@ -492,6 +536,7 @@ impl BackendClient {
             })?
         };
         self.apply_chat_overrides(&mut body);
+        Self::retain_accepted(&mut body, self.accepted_chat_fields());
 
         let response = self
             .client
@@ -592,6 +637,7 @@ impl BackendClient {
             source: Some(e.into()),
         })?;
         self.apply_chat_overrides(&mut body);
+        Self::retain_accepted(&mut body, self.accepted_chat_fields());
 
         let response = self
             .client
@@ -800,12 +846,23 @@ impl BackendClient {
         );
 
         // Wyslij POST request
+        let mut body = serde_json::to_value(&request).map_err(|e| CoreError::InternalError {
+            message: "serializacja embeddings request".to_string(),
+            source: Some(e.into()),
+        })?;
+        Self::retain_accepted(
+            &mut body,
+            self.accepted_fields
+                .as_ref()
+                .and_then(|accepted| accepted.embeddings.as_deref()),
+        );
+
         let response = self
             .client
             .post(url)
             .header("Authorization", self.auth_header_value.as_str())
             .header("Content-Type", "application/json")
-            .json(&request)
+            .json(&body)
             .send()
             .await
             .map_err(|e| {
@@ -1132,10 +1189,26 @@ impl BackendClient {
             request.file.len()
         );
 
+        let (audio, filename, mime) = if self.transcription_wav {
+            let wav = crate::stt::audio::to_wav_16k_mono(request.file.as_ref()).map_err(|e| {
+                CoreError::InternalError {
+                    message: "the upload could not be decoded to WAV".to_string(),
+                    source: Some(e.into()),
+                }
+            })?;
+            (wav, "audio.wav".to_string(), "audio/wav")
+        } else {
+            (
+                request.file.as_ref().to_vec(),
+                request.filename.clone(),
+                "audio/mpeg",
+            )
+        };
+
         // Utworz multipart/form-data request
-        let file_part = reqwest::multipart::Part::bytes(request.file.as_ref().to_vec())
-            .file_name(request.filename.clone())
-            .mime_str("audio/mpeg")
+        let file_part = reqwest::multipart::Part::bytes(audio)
+            .file_name(filename)
+            .mime_str(mime)
             .map_err(|e| CoreError::InternalError {
                 message: "Nie mozna utworzyc file part".to_string(),
                 source: Some(e.into()),
@@ -1269,6 +1342,12 @@ impl BackendClient {
         // xtts itd.) konsumuja extra fields w body POST do
         // `/v1/audio/speech`.
         self.apply_chat_overrides(&mut body);
+        Self::retain_accepted(
+            &mut body,
+            self.accepted_fields
+                .as_ref()
+                .and_then(|accepted| accepted.speech.as_deref()),
+        );
 
         debug!(
             "audio_speech POST {} (model={}, input_len={}, voice={})",
@@ -1508,8 +1587,8 @@ impl BackendClient {
     /// signature, zeby supervisor reconcile odroznil handle zbudowany bez
     /// credentials (snapshot upsert) od pozadanego z credami pod tym samym
     /// URL-em — inaczej external provider zostaje na zawsze bez auth.
-    pub fn has_api_key(&self) -> bool {
-        !self.api_key.is_empty()
+    pub fn auth_marker(&self) -> String {
+        auth_marker(&self.api_key)
     }
 
     /// Zwraca true jesli request wymaga transformacji (np. PaddleOCR)
@@ -1688,6 +1767,33 @@ impl BackendClient {
 
 #[cfg(test)]
 mod tests {
+    /// A field outside the engine's list is dropped and the rest is untouched;
+    /// an engine with no list is sent the request as it is.
+    #[test]
+    fn only_accepted_fields_reach_a_strict_engine() {
+        let request = serde_json::json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "hi", "name": "kept inside a message"}],
+            "temperature": 0.5,
+            "frequency_penalty": 0.1,
+            "user": "caller",
+        });
+        let accepted = ["model".to_string(), "messages".to_string(), "temperature".to_string()];
+        let mut strict = request.clone();
+        super::BackendClient::retain_accepted(&mut strict, Some(&accepted));
+        assert_eq!(
+            strict,
+            serde_json::json!({
+                "model": "m",
+                "messages": [{"role": "user", "content": "hi", "name": "kept inside a message"}],
+                "temperature": 0.5,
+            })
+        );
+        let mut open = request.clone();
+        super::BackendClient::retain_accepted(&mut open, None);
+        assert_eq!(open, request);
+    }
+
     use super::validate_document_parse_shape;
     use serde_json::json;
 

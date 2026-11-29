@@ -1,0 +1,121 @@
+# TentaForge service manifest — a native Rust inference engine with its own GPU
+# backends: AMD RDNA4 over the kernel's KFD interface (no ROCm), NVIDIA through
+# the driver's own library (no CUDA toolkit), the Apple GPU and the CPU.
+#
+# It runs as an EXTERNAL process (runtime = "binary"): TentaFlow builds `tenta`
+# from the engine's public source and talks to it over OpenAI-compatible HTTP.
+# The engine downloads a model of its own catalogue itself and checks every
+# file against a pinned SHA-256, so a preset's `repo` is a catalogue id.
+#
+# Every route asks for a bearer (`local_bearer`), and the engine refuses a
+# request field it does not act on instead of ignoring it
+# (`accepted_request_fields`).
+
+[engine]
+id = "tentaforge"
+category = "llm"
+name = "TentaForge"
+description_pl = "Natywny silnik inferencji w Rust z własnymi backendami GPU: AMD RDNA4 bez ROCm, NVIDIA bez CUDA toolkit, Apple GPU i CPU. Sam pobiera i weryfikuje modele."
+description_en = "Native Rust inference engine with its own GPU backends: AMD RDNA4 without ROCm, NVIDIA without the CUDA toolkit, the Apple GPU and the CPU. It downloads and verifies its models itself."
+homepage = "https://github.com/Slyb00ts/TentaForge"
+license = "Apache-2.0"
+default_port = 8000
+api = "openai-compatible"
+version = "main"
+# The catalog shows the engine's model presets as tiles, not a backend card.
+preset_only = true
+# Every route of the engine asks for a bearer: a deploy mints one per start and
+# hands it over as the file TENTAFLOW_CREDENTIAL_FILE names.
+local_bearer = true
+
+# The engine refuses a request that carries a field it does not act on, so
+# only these reach it.
+[engine.accepted_request_fields]
+chat = [
+  "model", "messages", "max_tokens", "max_completion_tokens", "temperature",
+  "top_p", "top_k", "seed", "stop", "response_format", "stream",
+  "stream_options", "n", "tools", "tool_choice", "reasoning_effort",
+  "chat_template_kwargs",
+]
+
+# Native binary: llm/native/tentaforge/server fetches the newest public source,
+# builds when it moved and execs `tenta serve` on the allotted port.
+[deploy.native]
+platforms = ["linux", "macos"]
+runtime = "binary"
+binary_path = "llm/native/tentaforge"
+
+# Docker: the image holds the toolchain, the same launcher and the engine built
+# when the image was; the launcher rebuilds what moved at every start. An AMD
+# card is given as its driver's device nodes (a node the host lacks is left
+# out); an NVIDIA card through `--gpus`.
+[deploy.docker]
+context_path = "llm/docker/tentaforge"
+platforms = ["linux"]
+transport = "direct-http"
+devices = ["/dev/kfd", "/dev/dri"]
+
+# ---------------------------------------------------------------------------
+# Wizard parameters -> env; the launcher turns each into a command-line word
+# (the engine reads no setting from the environment).
+# ---------------------------------------------------------------------------
+
+[[parameter]]
+key = "backend"
+label_pl = "Backend obliczeniowy"
+label_en = "Compute backend"
+kind = "enum"
+options = ["auto", "amd", "nvidia", "apple-gpu", "cpu"]
+default = "auto"
+bindings = [
+  { when = "native_binary", type = "env", name = "TENTAFORGE_BACKEND" },
+  { when = "docker", type = "env", name = "TENTAFORGE_BACKEND" }
+]
+
+[[parameter]]
+key = "devices"
+label_pl = "Karty (indeksy w kolejności PCI, np. 0 albo 0,1; puste = wybór silnika)"
+label_en = "Cards (indexes in PCI order, e.g. 0 or 0,1; empty = the engine's choice)"
+kind = "string"
+default = ""
+bindings = [
+  { when = "native_binary", type = "env", name = "TENTAFORGE_DEVICES" },
+  { when = "docker", type = "env", name = "TENTAFORGE_DEVICES" }
+]
+
+[[parameter]]
+key = "vram"
+label_pl = "Limit pamięci karty (np. 90% albo 24GiB; puste = 90%)"
+label_en = "Card memory ceiling (e.g. 90% or 24GiB; empty = 90%)"
+kind = "string"
+default = ""
+bindings = [
+  { when = "native_binary", type = "env", name = "TENTAFORGE_VRAM" },
+  { when = "docker", type = "env", name = "TENTAFORGE_VRAM" }
+]
+
+[[parameter]]
+key = "ram"
+label_pl = "Limit pamięci hosta (np. 32GiB; puste = 90%)"
+label_en = "Host memory ceiling (e.g. 32GiB; empty = 90%)"
+kind = "string"
+default = ""
+bindings = [
+  { when = "native_binary", type = "env", name = "TENTAFORGE_RAM" },
+  { when = "docker", type = "env", name = "TENTAFORGE_RAM" }
+]
+
+# ---------------------------------------------------------------------------
+# Model presets. `repo` is an id of the engine's own catalogue (`tenta models
+# list`): MODEL=<id> is all the launcher needs.
+# ---------------------------------------------------------------------------
+
+[[model_preset]]
+id = "tentaforge-qwen3-8-27b-mxfp4"
+display_name = "Qwen 3.8 27B — MXFP4 (AMD RDNA4, ~17 GB)"
+repo = "qwen3.8-27b-mxfp4"
+quantization = "MXFP4"
+recommended = true
+featured = true
+# Offered on RDNA4 cards, where this file was measured.
+requires_gpu = "amd-rdna4"

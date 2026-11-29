@@ -49,6 +49,7 @@ pub mod handles_cache;
 pub mod key_storage;
 pub mod legal;
 pub mod limiter;
+pub mod local_bearer;
 pub mod lidar_hub;
 pub mod lidar_push;
 pub mod lidar_relay;

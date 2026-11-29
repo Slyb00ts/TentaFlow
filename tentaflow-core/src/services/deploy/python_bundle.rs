@@ -484,6 +484,7 @@ impl DeployStrategy for PythonBundleDeploy {
             ],
             status_report_interval: Duration::from_secs(30),
             log_sink: self.log_sink.clone(),
+            bearer: None,
             // Brak hard timeoutu (None) — duze modele (70B+, 100GB load
             // z dysku, HF download multi-GB) moga sie ladowac 10-30 min.
             // Probe konczy sie tylko gdy proces zginie (CUDA OOM crash
@@ -733,6 +734,9 @@ mod tests {
                 dgx_spark: None,
                 cluster_capable: None,
                 preset_only: None,
+                local_bearer: false,
+                accepted_request_fields: None,
+                transcription_wav: false,
                 cluster_launch: None,
                 api: ApiKind::OpenaiCompatible,
                 version: "0".into(),

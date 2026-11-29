@@ -81,6 +81,26 @@
           "type": "boolean",
           "description": "true = silnik dziala TYLKO na DGX Spark (GB10 Grace Blackwell, sm_121), false = silnik NIE dziala na DGX Spark, brak = brak ograniczenia."
         },
+        "local_bearer": {
+          "type": "boolean",
+          "default": false,
+          "description": "The engine answers no route without a bearer: a deploy mints one per start and hands it over as the file TENTAFLOW_CREDENTIAL_FILE names."
+        },
+        "transcription_wav": {
+          "type": "boolean",
+          "default": false,
+          "description": "The engine reads WAV alone: an upload to transcribe is decoded and sent as 16 kHz mono 16-bit WAV."
+        },
+        "accepted_request_fields": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Top-level request fields the engine accepts, per surface; every other field is dropped before sending.",
+          "properties": {
+            "chat": { "type": "array", "items": { "type": "string" } },
+            "embeddings": { "type": "array", "items": { "type": "string" } },
+            "speech": { "type": "array", "items": { "type": "string" } }
+          }
+        },
         "default_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "api": { "$ref": "#/$defs/api" },
         "version": { "type": "string", "minLength": 1 }
@@ -114,6 +134,11 @@
         "gpus": {
           "type": "string",
           "description": "GPU passthrough (docker run --gpus). 'all' = every GPU, a number = that many, 'none'/'0' = CPU-only. Absent = all GPUs iff the host has an NVIDIA GPU."
+        },
+        "devices": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^/dev/" },
+          "description": "Device nodes of the host the container is given (docker run --device). A node the host does not have is left out."
         }
       },
       "oneOf": [
@@ -198,6 +223,14 @@
         "repo": { "type": "string", "minLength": 1 },
         "quantization": { "type": "string" },
         "recommended": { "type": "boolean", "default": false },
+        "voice": {
+          "type": "string",
+          "description": "The voice this preset speaks with; a native launcher receives it as TENTAFLOW_VOICE."
+        },
+        "requires_gpu": {
+          "enum": ["amd-rdna4"],
+          "description": "The card class this model runs on; the preset is offered and deployed only on a node that reports such a card."
+        },
         "featured": {
           "type": "boolean",
           "default": false,

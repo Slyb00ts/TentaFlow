@@ -4674,6 +4674,7 @@ fn all_gpus_to_proto(gpus: &[StoreGpu]) -> Vec<tentaflow_protocol::MeshNodeGpuIn
                 pcie_link_width: g.pcie_link_width,
                 pcie_link_gen_current: g.pcie_link_gen_current,
                 pcie_link_width_current: g.pcie_link_width_current,
+                gpu_class: g.gpu_class.clone(),
             }
         })
         .collect()
@@ -6095,18 +6096,15 @@ pub(super) fn spawn_deploy_pipeline(
                             tentaflow_protocol::ServiceChange::Added(info.clone()),
                         );
                         // Deploy always runs on the owning node, so the
-                        // decrypted external-provider creds are resolvable
-                        // here — the seeded handle must authenticate from the
-                        // first request, not wait for a supervisor tick.
-                        let creds = if info.deploy_method == "external" {
-                            crate::services::supervisor::external_provider_creds(
-                                &db_clone,
-                                &settings_cipher_task,
-                                service_id,
-                            )
-                        } else {
-                            None
-                        };
+                        // service's credentials (an external provider's key,
+                        // a local engine's bearer) are resolvable here — the
+                        // seeded handle must authenticate from the first
+                        // request, not wait for a supervisor tick.
+                        let creds = crate::services::supervisor::local_service_creds(
+                            &db_clone,
+                            &settings_cipher_task,
+                            &info,
+                        );
                         if let Err(e) = live_handles_task.upsert_service_info(&info, creds) {
                             tracing::warn!(error = %e, service_id, "deploy runtime handle upsert failed");
                         }

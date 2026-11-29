@@ -1,0 +1,87 @@
+# TentaForge text to speech — the engine of llm/_services/tentaforge.toml serving
+# Supertonic-3 and the Polish Piper voice. One process a deployed model, started by the same launcher
+# (llm/native/tentaforge/server); a preset's `repo` is an id of the engine's
+# catalogue, which it downloads and checks against a pinned SHA-256 itself.
+#
+# A Piper voice is a model of its own; Supertonic speaks with the style its
+# preset names (`voice`), which the launcher hands the engine as its default.
+# A caller's `voice` field names voices of other engines, so it is not sent.
+
+[engine]
+id = "tentaforge-tts"
+category = "tts"
+name = "TentaForge TTS"
+description_pl = "Supertonic-3 i polski głos Piper na silniku TentaForge: AMD RDNA4, NVIDIA, Apple GPU i CPU."
+description_en = "Supertonic-3 and the Polish Piper voice on the TentaForge engine: AMD RDNA4, NVIDIA, the Apple GPU and the CPU."
+homepage = "https://github.com/Slyb00ts/TentaForge"
+license = "Apache-2.0"
+default_port = 8000
+api = "openai-compatible"
+version = "main"
+preset_only = false
+local_bearer = true
+
+[engine.accepted_request_fields]
+speech = ["model", "input", "response_format", "speed", "language"]
+
+[deploy.native]
+platforms = ["linux", "macos"]
+runtime = "binary"
+binary_path = "llm/native/tentaforge"
+
+# Docker: the image holds the toolchain, the same launcher and the engine built
+# when the image was; the launcher rebuilds what moved at every start. An AMD
+# card is given as its driver's device nodes (a node the host lacks is left
+# out); an NVIDIA card through `--gpus`.
+[deploy.docker]
+context_path = "llm/docker/tentaforge"
+platforms = ["linux"]
+transport = "direct-http"
+devices = ["/dev/kfd", "/dev/dri"]
+
+[[parameter]]
+key = "backend"
+label_pl = "Backend obliczeniowy"
+label_en = "Compute backend"
+kind = "enum"
+options = ["auto", "amd", "nvidia", "apple-gpu", "cpu"]
+default = "auto"
+bindings = [
+  { when = "native_binary", type = "env", name = "TENTAFORGE_BACKEND" },
+  { when = "docker", type = "env", name = "TENTAFORGE_BACKEND" }
+]
+
+[[parameter]]
+key = "devices"
+label_pl = "Karty (indeksy w kolejności PCI, np. 0 albo 0,1; puste = wybór silnika)"
+label_en = "Cards (indexes in PCI order, e.g. 0 or 0,1; empty = the engine's choice)"
+kind = "string"
+default = ""
+bindings = [
+  { when = "native_binary", type = "env", name = "TENTAFORGE_DEVICES" },
+  { when = "docker", type = "env", name = "TENTAFORGE_DEVICES" }
+]
+
+[[model_preset]]
+id = "tentaforge-supertonic-3-jarvis"
+display_name = "Supertonic v3 (Jarvis)"
+repo = "supertonic-3"
+recommended = true
+voice = "jarvis"
+
+[[model_preset]]
+id = "tentaforge-supertonic-3-m1"
+display_name = "Supertonic v3 (M1)"
+repo = "supertonic-3"
+voice = "M1"
+
+[[model_preset]]
+id = "tentaforge-supertonic-3-f1"
+display_name = "Supertonic v3 (F1)"
+repo = "supertonic-3"
+voice = "F1"
+
+[[model_preset]]
+id = "tentaforge-piper-pl-darkman"
+display_name = "Piper — polski (Darkman)"
+repo = "piper-pl_pl-darkman-medium"

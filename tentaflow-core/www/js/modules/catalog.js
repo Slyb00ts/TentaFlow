@@ -242,6 +242,11 @@ function nodeOs(n) {
   return String(n?.platform || '').toLowerCase();
 }
 
+/// The card classes a node reports (`gpuClass` of each GPU, set by the node).
+function nodeGpuClasses(n) {
+  return [...new Set((Array.isArray(n?.gpus) ? n.gpus : []).map((g) => g.gpuClass).filter(Boolean))];
+}
+
 function nodeGpuNames(n) {
   return (Array.isArray(n?.gpus) ? n.gpus : []).map((g) => g.name || '').filter(Boolean);
 }
@@ -292,6 +297,11 @@ function bindTargetPicker() {
         // from a Spark cluster and `dgx_spark = false` ones were the only ones
         // offered.
         isDgxSpark: memberNodes.length > 0 && memberNodes.every(isDgxSparkNode),
+        // One model runs on every member, so a class counts only when all
+        // of them report it.
+        gpuClasses: memberNodes.length === 0
+          ? []
+          : nodeGpuClasses(memberNodes[0]).filter((c) => memberNodes.every((m) => nodeGpuClasses(m).includes(c))),
       };
     } else {
       const n = nodes.find((x) => x.nodeId === id);
@@ -304,6 +314,7 @@ function bindTargetPicker() {
         gpuNames: nodeGpuNames(n),
         hasNvidia: gpus.some((g) => /nvidia|geforce|rtx|gtx|tesla|a100|h100|h200|l40|dgx|grace|blackwell|hopper|gb10|gh200|b200|b100/i.test(g.name || '')),
         isDgxSpark: isDgxSparkNode(n),
+        gpuClasses: nodeGpuClasses(n),
         nodeRef: n,
       };
     }
@@ -390,7 +401,7 @@ function renderProviderTab(provider) {
       const featured = [];
       for (const e of engines) {
         for (const p of Manifest.modelPresets(e)) {
-          if (p && p.featured) featured.push({ engine: e, preset: p });
+          if (p && p.featured && Manifest.presetFitsHost(p, target)) featured.push({ engine: e, preset: p });
         }
       }
       // Runtime'y `preset_only` nie dostaja wlasnego kafelka — ich presety i tak

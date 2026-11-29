@@ -32,12 +32,30 @@ pub fn decode_to_pcm_f32(data: &[u8]) -> Result<Vec<f32>> {
         bail!("Dane audio zbyt krotkie ({} bajtow)", data.len());
     }
 
+    if let Some(container) = undecoded_container(data) {
+        bail!("{container} audio is not decoded here; send WAV, MP3 or Ogg");
+    }
     let format = detect_format(data);
 
     match format {
         AudioFormat::Wav | AudioFormat::Mp3 | AudioFormat::Ogg => decode_symphonia(data, &format),
         AudioFormat::RawPcm16 => decode_raw_pcm16(data),
     }
+}
+
+/// A container this decoder does not read, by its magic bytes. Without this
+/// such an upload would be taken for raw PCM and transcribed as noise.
+fn undecoded_container(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(b"fLaC") {
+        return Some("FLAC");
+    }
+    if data.len() >= 8 && &data[4..8] == b"ftyp" {
+        return Some("MP4/M4A");
+    }
+    if data.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        return Some("WebM/Matroska");
+    }
+    None
 }
 
 /// Rozpoznaje format audio po magic bytes
@@ -198,6 +216,34 @@ fn to_mono(samples: &[f32], channels: usize) -> Vec<f32> {
         .collect()
 }
 
+/// Decodes an upload and writes it as a 16 kHz mono 16-bit PCM WAV file, for an
+/// engine that reads WAV alone.
+pub fn to_wav_16k_mono(data: &[u8]) -> Result<Vec<u8>> {
+    let samples = decode_to_pcm_f32(data)?;
+    let data_bytes = u32::try_from(samples.len() * 2)
+        .ok()
+        .filter(|bytes| *bytes <= u32::MAX - 36)
+        .context("the audio is too long for one WAV file")?;
+    let mut wav = Vec::with_capacity(44 + samples.len() * 2);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&TARGET_SAMPLE_RATE.to_le_bytes());
+    wav.extend_from_slice(&(TARGET_SAMPLE_RATE * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for sample in samples {
+        let pcm = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
+        wav.extend_from_slice(&pcm.to_le_bytes());
+    }
+    Ok(wav)
+}
+
 /// Resampling liniowa interpolacja z `from_rate` do `to_rate`
 pub fn resample_linear(samples: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
     if from_rate == to_rate || samples.is_empty() {
@@ -228,6 +274,50 @@ pub fn resample_linear(samples: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An upload in a container the decoder does not read is refused by name;
+    /// taken for raw PCM it would come back as a transcript of noise.
+    #[test]
+    fn a_container_the_decoder_does_not_read_is_refused() {
+        let flac = [b"fLaC".as_slice(), &[0u8; 64]].concat();
+        let mp4 = [&[0u8, 0, 0, 0x20][..], b"ftypM4A ", &[0u8; 64]].concat();
+        let webm = [&[0x1A, 0x45, 0xDF, 0xA3][..], &[0u8; 64]].concat();
+        for (upload, name) in [(flac, "FLAC"), (mp4, "MP4/M4A"), (webm, "WebM/Matroska")] {
+            let refusal = to_wav_16k_mono(&upload).expect_err(name).to_string();
+            assert!(refusal.contains(name), "{refusal}");
+        }
+    }
+
+    /// What a WAV-only engine is sent: a 44-byte header that says 16 kHz mono
+    /// 16-bit PCM, then the upload's own samples.
+    #[test]
+    fn an_upload_becomes_a_16k_mono_wav() {
+        let samples: [i16; 5] = [0, 16_384, -16_384, 1_000, -32_000];
+        let upload: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+
+        let wav = to_wav_16k_mono(&upload).unwrap();
+
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(u32::from_le_bytes(wav[4..8].try_into().unwrap()), 36 + 10);
+        assert_eq!(&wav[8..16], b"WAVEfmt ");
+        assert_eq!(u16::from_le_bytes(wav[20..22].try_into().unwrap()), 1, "PCM");
+        assert_eq!(u16::from_le_bytes(wav[22..24].try_into().unwrap()), 1, "mono");
+        assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 16_000);
+        assert_eq!(u32::from_le_bytes(wav[28..32].try_into().unwrap()), 32_000);
+        assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 16, "bits");
+        assert_eq!(&wav[36..40], b"data");
+        assert_eq!(u32::from_le_bytes(wav[40..44].try_into().unwrap()), 10);
+        let written: Vec<i16> = wav[44..]
+            .chunks_exact(2)
+            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        assert_eq!(written.len(), samples.len());
+        for (written, sample) in written.iter().zip(samples) {
+            assert!((written - sample).abs() <= 1, "{written} against {sample}");
+        }
+        // The WAV it wrote is read back as the same audio.
+        assert_eq!(decode_to_pcm_f32(&wav).unwrap().len(), samples.len());
+    }
 
     #[test]
     fn test_to_mono_stereo() {

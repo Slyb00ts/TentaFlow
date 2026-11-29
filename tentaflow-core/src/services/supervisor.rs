@@ -1099,8 +1099,8 @@ impl Supervisor {
             // a creds-less cached handle (same URL → skip forever, requests
             // go out unauthenticated) or flag the correct creds-built handle
             // as drifted (override URL → rebuild every tick).
-            let creds = if svc.node_id == self.local_node_id && svc.deploy_method == "external" {
-                external_provider_creds(&self.db, &self.settings_cipher, service_id)
+            let creds = if svc.node_id == self.local_node_id {
+                local_service_creds(&self.db, &self.settings_cipher, &svc)
             } else {
                 None
             };
@@ -1264,8 +1264,15 @@ impl Supervisor {
                 None => HealthStatus::Ok,
             };
         }
-        self.check_health(svc.transport, svc.endpoint_url.as_deref(), svc.runtime_port)
-            .await
+        let bearer =
+            crate::services::local_bearer::of_service(&svc.engine_id, svc.runtime_port);
+        self.check_health(
+            svc.transport,
+            svc.endpoint_url.as_deref(),
+            svc.runtime_port,
+            bearer.as_deref(),
+        )
+        .await
     }
 
     async fn check_health(
@@ -1273,6 +1280,7 @@ impl Supervisor {
         transport: Transport,
         endpoint_url: Option<&str>,
         runtime_port: Option<u16>,
+        bearer: Option<&str>,
     ) -> HealthStatus {
         match transport {
             Transport::Embedded => match &self.embedded_probe {
@@ -1280,7 +1288,7 @@ impl Supervisor {
                 None => HealthStatus::Ok,
             },
             Transport::HttpDirect => match endpoint_url {
-                Some(url) => http_probe(url, self.health_timeout).await,
+                Some(url) => http_probe(url, self.health_timeout, bearer).await,
                 None => HealthStatus::Failed("HttpDirect: missing endpoint_url".into()),
             },
             Transport::ExternalHttp => match endpoint_url {
@@ -1301,7 +1309,7 @@ impl Supervisor {
                     }
                 };
                 let url = format!("http://127.0.0.1:{}/v1/models", port);
-                http_probe(&url, self.health_timeout).await
+                http_probe(&url, self.health_timeout, bearer).await
             }
         }
     }
@@ -1579,6 +1587,25 @@ pub(crate) fn external_provider_creds(
     Some(creds)
 }
 
+/// Credentials the live handle of a service owned by THIS node authenticates
+/// with: an external provider's decrypted key, or the bearer minted for a local
+/// engine that asks for one. `None` for every anonymous local engine.
+pub(crate) fn local_service_creds(
+    db: &crate::db::DbPool,
+    settings_cipher: &crate::crypto::SettingsCipher,
+    svc: &tentaflow_protocol::ServiceInfo,
+) -> Option<crate::services::handles_cache::ExternalProviderCreds> {
+    if svc.deploy_method == "external" {
+        return external_provider_creds(db, settings_cipher, svc.id);
+    }
+    let bearer = crate::services::local_bearer::of_service(&svc.engine_id, svc.runtime_port)?;
+    Some(crate::services::handles_cache::ExternalProviderCreds {
+        api_key: bearer,
+        request_format: None,
+        endpoint_override: None,
+    })
+}
+
 /// Sygnatura endpointu dla `tentaflow_protocol::ServiceInfo` —
 /// odpowiednik `BackendHandle::endpoint_signature()`. Pozwala wykryć że
 /// serwis dostal nowy port (CUDA OOM crash + respawn z innym portem
@@ -1586,7 +1613,7 @@ pub(crate) fn external_provider_creds(
 /// `creds` musi być TYM SAMYM zestawem, który pójdzie do `build_handle` —
 /// subscription endpoint_override zmienia URL klienta, więc sygnatura liczona
 /// bez niego nigdy nie zgadza się z handle'em zbudowanym z credami.
-fn handle_endpoint_signature(
+pub(crate) fn handle_endpoint_signature(
     svc: &tentaflow_protocol::ServiceInfo,
     creds: Option<&crate::services::handles_cache::ExternalProviderCreds>,
 ) -> String {
@@ -1596,10 +1623,9 @@ fn handle_endpoint_signature(
                 .and_then(|c| c.endpoint_override.as_deref())
                 .or(svc.endpoint_url.as_deref())
                 .unwrap_or("");
-            let auth = match creds {
-                Some(c) if !c.api_key.is_empty() => "#auth",
-                _ => "",
-            };
+            let auth = crate::services::backend::client::auth_marker(
+                creds.map_or("", |c| c.api_key.as_str()),
+            );
             format!("http:{}{}", url, auth)
         }
         "sidecar_quic" => format!(
@@ -1713,7 +1739,10 @@ async fn infra_probe(port: u16, timeout: Duration) -> HealthStatus {
     }
 }
 
-async fn http_probe(url: &str, timeout: Duration) -> HealthStatus {
+/// `bearer` is sent with every request of the probe: an engine that declares
+/// `local_bearer` answers 401 to an anonymous `/v1/models`, which would read as
+/// a degraded service.
+async fn http_probe(url: &str, timeout: Duration, bearer: Option<&str>) -> HealthStatus {
     // Engines speak OpenAI-compatible APIs in the dominant case, so probe the
     // /v1/models endpoint. `endpoint_url` z `build_endpoint_url` jest baza API
     // (np. http://127.0.0.1:5001/v1) — strip ewentualny trailing /v1 i
@@ -1730,8 +1759,15 @@ async fn http_probe(url: &str, timeout: Duration) -> HealthStatus {
     };
 
     let client = health_probe_client();
+    let get = |url: &str| {
+        let request = client.get(url);
+        match bearer {
+            Some(bearer) => request.bearer_auth(bearer),
+            None => request,
+        }
+    };
 
-    match client.get(&probe_url).timeout(timeout).send().await {
+    match get(&probe_url).timeout(timeout).send().await {
         Ok(resp) => {
             let status = resp.status();
             if status.is_success() {
@@ -1741,7 +1777,7 @@ async fn http_probe(url: &str, timeout: Duration) -> HealthStatus {
                 // (konwencja k8s, np. SearXNG / kokoro wystawiaja /healthz).
                 let mut last = HealthStatus::Degraded(format!("http {}", status));
                 for path in ["/health", "/healthz", "/system_stats"] {
-                    match client.get(&format!("{}{}", trimmed, path)).send().await {
+                    match get(&format!("{}{}", trimmed, path)).send().await {
                         Ok(r2) if r2.status().is_success() => return HealthStatus::Ok,
                         Ok(r2) => last = HealthStatus::Degraded(format!("http {}", r2.status())),
                         Err(e) => last = HealthStatus::Failed(format!("http error: {}", e)),
@@ -1980,8 +2016,44 @@ mod tests {
             }
         });
         let url = format!("http://{}", addr);
-        let h = http_probe(&url, Duration::from_secs(2)).await;
+        let h = http_probe(&url, Duration::from_secs(2), None).await;
         assert_eq!(h, HealthStatus::Ok);
+    }
+
+    /// An engine that answers no route without a bearer is healthy only to a
+    /// probe that carries it: the anonymous probe reads its 401 as degraded.
+    #[tokio::test]
+    async fn http_probe_carries_the_bearer_of_a_gated_engine() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = [0u8; 2048];
+                let read = stream.read(&mut buf).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..read]).to_ascii_lowercase();
+                let answer: &[u8] = if request.contains("authorization: bearer secret-token") {
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                } else {
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                };
+                let _ = stream.write_all(answer).await;
+            }
+        });
+        let url = format!("http://{}", addr);
+        let timeout = Duration::from_secs(2);
+        assert_eq!(
+            http_probe(&url, timeout, Some("secret-token")).await,
+            HealthStatus::Ok
+        );
+        assert!(matches!(
+            http_probe(&url, timeout, None).await,
+            HealthStatus::Degraded(_)
+        ));
+        assert!(matches!(
+            http_probe(&url, timeout, Some("another-token")).await,
+            HealthStatus::Degraded(_)
+        ));
     }
 
     #[tokio::test]
@@ -1991,7 +2063,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         drop(listener);
         let url = format!("http://{}", addr);
-        let h = http_probe(&url, Duration::from_millis(500)).await;
+        let h = http_probe(&url, Duration::from_millis(500), None).await;
         assert!(matches!(h, HealthStatus::Failed(_)), "got {:?}", h);
     }
 

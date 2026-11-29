@@ -238,6 +238,13 @@ pub fn validate_engine(
     for preset in &manifest.model_presets {
         validate_enum_list(
             eid,
+            "model_preset.requires_gpu",
+            preset.requires_gpu.as_ref().map(std::slice::from_ref),
+            super::types::VALID_GPU_CLASSES,
+            &mut errors,
+        );
+        validate_enum_list(
+            eid,
             "model_preset.service_surfaces",
             preset.service_surfaces.as_deref(),
             super::types::VALID_SERVICE_SURFACES,

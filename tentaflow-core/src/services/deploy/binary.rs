@@ -225,6 +225,11 @@ impl DeployStrategy for BinaryDeploy {
         if let Some(served) = super::resolve_served_model_name(&self.manifest, &self.user_config) {
             env.insert("SERVED_MODEL_NAME".to_string(), served);
         }
+        if let Some(voice) = super::preset_in_use(&self.manifest, &self.user_config)
+            .and_then(|preset| preset.voice.clone())
+        {
+            env.insert("TENTAFLOW_VOICE".to_string(), voice);
+        }
         // HF_TOKEN only for engines that actually pull weights from HF.
         if super::engine_uses_hf_model(&self.manifest, &self.user_config) {
             if let Some(token) = self
@@ -238,6 +243,22 @@ impl DeployStrategy for BinaryDeploy {
         }
         super::apply_engine_env(&self.user_config, &mut env);
         super::apply_gpu_selection_env(&self.user_config, &mut env);
+
+        // An engine that answers no route without a bearer is handed a fresh
+        // one as an owner-only file; the launcher passes the file on, so the
+        // secret is never an argument or an environment value.
+        let bearer = if self.manifest.engine.local_bearer {
+            let (file, bearer) =
+                crate::services::local_bearer::mint(&self.manifest.engine.id, port)
+                    .map_err(|e| DeployError::Spawn(format!("engine credential: {e:#}")))?;
+            env.insert(
+                crate::services::local_bearer::CREDENTIAL_FILE_ENV.to_string(),
+                file.to_string_lossy().into_owned(),
+            );
+            Some(bearer)
+        } else {
+            None
+        };
 
         let mut cmd = Command::new(&exe);
         cmd.current_dir(&root);
@@ -317,6 +338,7 @@ impl DeployStrategy for BinaryDeploy {
             ],
             status_report_interval: Duration::from_secs(30),
             log_sink: self.log_sink.clone(),
+            bearer,
             // Brak hard timeoutu — process death (SIGSEGV / panic) flag'uje
             // jako Failed. Sherpa-onnx/teams-bot zwykle <10s ale duze
             // modele moga ladowac wiecej.
@@ -454,6 +476,9 @@ mod tests {
                 dgx_spark: None,
                 cluster_capable: None,
                 preset_only: None,
+                local_bearer: false,
+                accepted_request_fields: None,
+                transcription_wav: false,
                 cluster_launch: None,
                 api: ApiKind::OpenaiCompatible,
                 version: "0".into(),

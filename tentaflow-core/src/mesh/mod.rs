@@ -12,6 +12,7 @@ pub mod cluster_rdma;
 pub mod command_executor;
 pub mod command_policy;
 pub mod frame_policy;
+pub mod gpu_class;
 #[cfg(all(feature = "rdma-probe", target_os = "linux"))]
 pub mod ibverbs_ffi;
 pub mod inference_proxy;

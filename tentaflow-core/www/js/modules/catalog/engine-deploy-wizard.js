@@ -268,7 +268,7 @@ export async function openDeployWizard(engineId, opts = {}) {
   selection.port = selection.isCluster ? 8100 : (eng.default_port || 8080);
   selection.containerName = `tentaflow-${(eng.id || 'svc').toLowerCase()}-${randomSuffix()}`;
 
-  const presets = Manifest.modelPresets(engineEntry);
+  const presets = presetsForSelectedNode();
   if (presets.length > 0) {
     // A featured-tile click passes opts.presetId to open straight on that model.
     const rec = (opts.presetId && presets.find((p) => p && p.id === opts.presetId))
@@ -398,7 +398,15 @@ function pickHostCaps(nodeId) {
     .filter(Boolean);
   return {
     isDgxSpark: os === 'linux' && gpuNames.some((name) => /GB10/i.test(name)),
+    gpuClasses: (Array.isArray(node.gpus) ? node.gpus : []).map((g) => g?.gpuClass).filter(Boolean),
   };
+}
+
+/// The engine's presets the selected node can run: a preset that names a card
+/// class is offered only where the node reports such a card.
+function presetsForSelectedNode() {
+  const host = pickHostCaps(selection.nodeId);
+  return Manifest.modelPresets(engineEntry).filter((p) => Manifest.presetFitsHost(p, host));
 }
 
 function randomSuffix(len = 5) {
@@ -634,7 +642,7 @@ function renderStepMethod() {
 // ---- Step 2: model --------------------------------------------------------
 
 function renderStepModel() {
-  const presets = Manifest.modelPresets(engineEntry);
+  const presets = presetsForSelectedNode();
   const hasPresets = presets.length > 0;
   // Camera-CV bundle engines pull fixed weights, not HF repos — their second
   // source is "Custom": another TentaFlow instance's /models manifest + API key.

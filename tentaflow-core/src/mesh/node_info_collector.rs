@@ -493,12 +493,39 @@ fn enumerate_gpus(backends: wgpu::Backends) -> Vec<PeerGpuInfo> {
                     pcie_link_width: None,
                     pcie_link_gen_current: None,
                     pcie_link_width_current: None,
+                    gpu_class: crate::mesh::gpu_class::of_pci_device(info.vendor, info.device),
                 }
             })
             .collect()
     } else {
         vec![]
     };
+
+    // A card its driver offers for compute is listed even where no graphics
+    // stack shows it (a server without a Vulkan driver): the catalog offers a
+    // preset by this list, and the deploy gate reads the driver.
+    let listed: Vec<Option<&str>> = gpus.iter().map(|gpu| gpu.gpu_class.as_deref()).collect();
+    let unlisted = crate::mesh::gpu_class::unlisted(&listed);
+    for class in unlisted {
+        gpus.push(PeerGpuInfo {
+            name: crate::mesh::gpu_class::display_name(class).to_string(),
+            vram_total_mb: 0,
+            vram_used_mb: 0,
+            usage_percent: 0.0,
+            temperature_c: 0,
+            power_draw_w: None,
+            power_limit_w: None,
+            vendor: crate::mesh::peer_store::GpuVendor::Amd,
+            pci_bus_id: None,
+            uuid: None,
+            fan_speed_percent: None,
+            pcie_link_gen: None,
+            pcie_link_width: None,
+            pcie_link_gen_current: None,
+            pcie_link_width_current: None,
+            gpu_class: Some(class.to_string()),
+        });
+    }
 
     // Apple Silicon — VRAM = RAM (unified memory)
     #[cfg(target_os = "macos")]
@@ -1070,6 +1097,7 @@ fn detect_gpus_with_live_metrics() -> Vec<PeerGpuInfo> {
                         pcie_link_width: e.pcie_width_max,
                         pcie_link_gen_current: e.pcie_gen_current,
                         pcie_link_width_current: e.pcie_width_current,
+                        gpu_class: None,
                     }
                 })
                 .collect();
@@ -1320,6 +1348,7 @@ fn windows_gpus_from_telemetry() -> Vec<PeerGpuInfo> {
             pcie_link_width: None,
             pcie_link_gen_current: None,
             pcie_link_width_current: None,
+            gpu_class: None,
         })
         .collect()
 }
@@ -1789,6 +1818,7 @@ fn enrich_ios_live(gpus: &mut Vec<PeerGpuInfo>) {
             pcie_link_width: None,
             pcie_link_gen_current: None,
             pcie_link_width_current: None,
+            gpu_class: None,
         });
     }
 
@@ -2538,6 +2568,7 @@ mod gpu_probe_tests {
             pcie_link_width: None,
             pcie_link_gen_current: None,
             pcie_link_width_current: None,
+            gpu_class: None,
         }
     }
 

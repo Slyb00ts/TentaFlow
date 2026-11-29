@@ -154,6 +154,10 @@ pub struct PeerGpuInfo {
     pub pcie_link_gen_current: Option<u8>,
     #[serde(default)]
     pub pcie_link_width_current: Option<u8>,
+    /// The card's hardware class (`mesh::gpu_class`), where it has one: what a
+    /// model preset's `requires_gpu` is compared with.
+    #[serde(default)]
+    pub gpu_class: Option<String>,
 }
 
 /// One inter-GPU link of a peer (`nvidia-smi topo -m`), `a < b` are GPU
@@ -1516,6 +1520,7 @@ mod tests {
             pcie_link_width: Some(16),
             pcie_link_gen_current: Some(1),
             pcie_link_width_current: Some(16),
+            gpu_class: Some("amd-rdna4".to_string()),
         };
 
         let bytes = crate::mesh::cbor::encode(&gpu).expect("encode");
@@ -1536,6 +1541,7 @@ mod tests {
         assert_eq!(decoded.pcie_link_width, Some(16));
         assert_eq!(decoded.pcie_link_gen_current, Some(1));
         assert_eq!(decoded.pcie_link_width_current, Some(16));
+        assert_eq!(decoded.gpu_class.as_deref(), Some("amd-rdna4"));
     }
 
     #[test]

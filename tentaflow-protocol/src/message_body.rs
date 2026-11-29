@@ -4244,6 +4244,10 @@ pub struct MeshNodeGpuInfo {
     pub pcie_link_gen_current: Option<u8>,
     #[serde(default)]
     pub pcie_link_width_current: Option<u8>,
+    /// The card's hardware class (e.g. `amd-rdna4`), where it has one: what a
+    /// model preset's `requires_gpu` is compared with.
+    #[serde(default)]
+    pub gpu_class: Option<String>,
 }
 
 /// One inter-GPU link from `nvidia-smi topo -m`; `a`/`b` are the node's GPU
