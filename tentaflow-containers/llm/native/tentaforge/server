@@ -14,7 +14,15 @@
 #          preset's voice),
 #          TENTAFORGE_BACKEND, TENTAFORGE_DEVICES, TENTAFORGE_VRAM,
 #          TENTAFORGE_RAM, TENTAFORGE_BIND (the address to listen on, loopback
-#          unless the image says otherwise), HF_TOKEN.
+#          unless the image says otherwise), HF_TOKEN, and the node's shared
+#          models root: HF_HOME from TentaFlow, TENTAFORGE_MODELS_ROOT in the
+#          image (where that root is mounted).
+#          The engine fetches every model, drafter and voice it serves by
+#          itself, into <models root>/tentaforge: one copy for every TentaForge
+#          service of the node, started natively or in a container. A container
+#          starts as root, so the engine is run there as the owner of the models
+#          root: what it fetches a native engine reads and the node's owner
+#          removes.
 #          The engine reads no setting from the environment, so every value
 #          becomes a command-line word here. One launcher serves every category
 #          (llm, embeddings, reranker, stt, tts): the engine tells a text model,
@@ -97,6 +105,37 @@ if deploy_updates || [[ ! -x "$SERVER_BIN" ]]; then
 fi
 log "engine: $("$SERVER_BIN" --version) ($(cat "$BUILT_MARK"))"
 
+# --- Models and the engine's user ----------------------------------------------
+MODELS_ROOT="${TENTAFORGE_MODELS_ROOT:-${HF_HOME:-}}"
+RUN_AS=()
+if [[ -n "$MODELS_ROOT" ]]; then
+  mkdir -p "$MODELS_ROOT"
+  if [[ "$(uname -s)" == "Linux" && "$(id -u)" == "0" ]]; then
+    ENGINE_UID="$(stat -c %u "$MODELS_ROOT")"
+    if [[ "$ENGINE_UID" != "0" ]]; then
+      ENGINE_GID="$(stat -c %g "$MODELS_ROOT")"
+      # The card's device nodes keep the groups they have on the host.
+      CARD_GROUPS="$ENGINE_GID"
+      for node in /dev/kfd /dev/dri/* /dev/nvidia*; do
+        if [[ -c "$node" ]]; then
+          CARD_GROUPS+=",$(stat -c %g "$node")"
+        fi
+      done
+      # What a container that ran as root left there is the owner's as well.
+      if [[ -e "$MODELS_ROOT/tentaforge" \
+        && "$(stat -c %u "$MODELS_ROOT/tentaforge")" != "$ENGINE_UID" ]]; then
+        chown -R "$ENGINE_UID:$ENGINE_GID" "$MODELS_ROOT/tentaforge"
+      fi
+      RUN_AS=(setpriv --reuid "$ENGINE_UID" --regid "$ENGINE_GID" --groups "$CARD_GROUPS"
+        --no-new-privs --)
+      log "the engine runs as the models root's owner ($ENGINE_UID:$ENGINE_GID)"
+    fi
+  fi
+  # The engine's caches follow the system's cache directory.
+  export XDG_CACHE_HOME="$MODELS_ROOT"
+  log "models: $MODELS_ROOT/tentaforge"
+fi
+
 # --- Words ---------------------------------------------------------------------
 ARGS=(--model "$SERVED_MODEL_NAME=$MODEL")
 
@@ -116,9 +155,16 @@ ARGS+=(serve --bind "${TENTAFORGE_BIND:-127.0.0.1}:$PORT" --no-ui)
 if [[ -n "${TENTAFLOW_CREDENTIAL_FILE:-}" ]]; then
   [[ -r "$TENTAFLOW_CREDENTIAL_FILE" ]] || die "cannot read $TENTAFLOW_CREDENTIAL_FILE"
   CREDENTIAL="$TENTAFLOW_CREDENTIAL_FILE"
-  if [[ ! -O "$CREDENTIAL" ]]; then
-    # The engine takes a file its own user owns and nobody else reads; a file
-    # mounted into a container keeps the owner it has on the host.
+  # The engine takes a file its own user owns and nobody else reads; a file
+  # mounted into a container keeps the owner it has on the host.
+  if [[ ${#RUN_AS[@]} -gt 0 ]]; then
+    if [[ "$(stat -c %u "$CREDENTIAL")" != "$ENGINE_UID" ]]; then
+      CREDENTIAL="$(mktemp)"
+      cat "$TENTAFLOW_CREDENTIAL_FILE" > "$CREDENTIAL"
+      chmod 0600 "$CREDENTIAL"
+      chown "$ENGINE_UID:$ENGINE_GID" "$CREDENTIAL"
+    fi
+  elif [[ ! -O "$CREDENTIAL" ]]; then
     CREDENTIAL="$(mktemp)"
     cat "$TENTAFLOW_CREDENTIAL_FILE" > "$CREDENTIAL"
     chmod 0600 "$CREDENTIAL"
@@ -127,4 +173,4 @@ if [[ -n "${TENTAFLOW_CREDENTIAL_FILE:-}" ]]; then
 fi
 
 log "exec tenta ${ARGS[*]}"
-exec "$SERVER_BIN" "${ARGS[@]}"
+exec "${RUN_AS[@]}" "$SERVER_BIN" "${ARGS[@]}"

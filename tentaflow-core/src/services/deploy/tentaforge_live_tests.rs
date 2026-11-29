@@ -5,8 +5,12 @@
 //              for the service, a request through that handle, and the stop.
 //              Every test is ignored by default: it needs a GPU the engine
 //              serves and the network (the launcher builds the engine from its
-//              public repository and the engine fetches a model the machine
-//              does not hold yet).
+//              public repository and the engine fetches a model the node's
+//              models root does not hold yet).
+//              A tile's models root is a fresh directory, so its deploy
+//              fetches what it serves; TENTAFORGE_LIVE_MODELS names a
+//              directory that outlives the tests instead (a machine's models
+//              root: fetched once, served from there after).
 //              TENTAFORGE_LIVE_CONFIG may hold a JSON object of deploy
 //              settings for the machine the tests run on, as the wizard
 //              would send them: `{"parameters":{"devices":"2"}}` for a native
@@ -31,25 +35,39 @@ struct LiveTile {
     _home: LiveHome,
 }
 
-/// A temporary `TENTAFLOW_HOME` for one tile. The variable is the process's,
-/// so the tests that set it take turns, and it is put back when the tile goes.
+/// A temporary `TENTAFLOW_HOME` for one tile, and the node's models root:
+/// the one the test names, else the machine's (`TENTAFORGE_LIVE_MODELS`), else
+/// the home's own, which is empty. The variable and the root are the
+/// process's, so the tests that set them take turns, and both are put back
+/// when the tile goes.
 struct LiveHome {
     dir: tempfile::TempDir,
     before: Option<std::ffi::OsString>,
+    models_before: Option<std::path::PathBuf>,
     _turn: std::sync::MutexGuard<'static, ()>,
 }
 
 impl LiveHome {
-    fn new() -> Self {
+    fn new(models: Option<&std::path::Path>) -> Self {
+        use crate::paths::StorageCategory::Models;
         let turn = crate::addon::fs_sandbox::test_home_lock()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let before = std::env::var_os("TENTAFLOW_HOME");
         std::env::set_var("TENTAFLOW_HOME", dir.path());
+        let models_before = crate::paths::category_override(Models);
+        let models = models
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| std::env::var_os("TENTAFORGE_LIVE_MODELS").map(Into::into));
+        crate::paths::set_category_override(
+            Models,
+            models.map(|root| root.to_string_lossy().into_owned()),
+        );
         Self {
             dir,
             before,
+            models_before,
             _turn: turn,
         }
     }
@@ -57,6 +75,12 @@ impl LiveHome {
 
 impl Drop for LiveHome {
     fn drop(&mut self) {
+        crate::paths::set_category_override(
+            crate::paths::StorageCategory::Models,
+            self.models_before
+                .take()
+                .map(|root| root.to_string_lossy().into_owned()),
+        );
         match self.before.take() {
             Some(before) => std::env::set_var("TENTAFLOW_HOME", before),
             None => std::env::remove_var("TENTAFLOW_HOME"),
@@ -104,19 +128,19 @@ impl Drop for Running {
 
 impl LiveTile {
     async fn deploy(engine_id: &str, preset_id: &str) -> Self {
-        Self::deploy_by(DeployMethod::NativeBinary, engine_id, preset_id, |_| {}).await
+        Self::deploy_by(DeployMethod::NativeBinary, engine_id, preset_id, None).await
     }
 
-    /// `before` runs once the temporary home exists, before the deploy.
+    /// `models` names the node's models root where the test keeps one itself.
     async fn deploy_by(
         method: DeployMethod,
         engine_id: &str,
         preset_id: &str,
-        before: impl FnOnce(&std::path::Path),
+        models: Option<&std::path::Path>,
     ) -> Self {
         use crate::services::handles_cache::{BackendHandle, LiveHandlesCache};
 
-        let home = LiveHome::new();
+        let home = LiveHome::new(models);
         // The containers tree as an installed node holds it for this engine:
         // its launcher and its image's context, and nothing else of a checkout
         // (an image's build context is the whole tree it is given).
@@ -135,7 +159,6 @@ impl LiveTile {
                 .unwrap();
             assert!(copied.success(), "{}", from.display());
         }
-        before(home.dir.path());
 
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
@@ -222,7 +245,17 @@ impl LiveTile {
     }
 
     async fn speak(preset_id: &str, language: &str, text: &str) -> Vec<u8> {
-        let tile = Self::deploy("tentaforge-tts", preset_id).await;
+        Self::speak_by(DeployMethod::NativeBinary, preset_id, language, text, None).await
+    }
+
+    async fn speak_by(
+        method: DeployMethod,
+        preset_id: &str,
+        language: &str,
+        text: &str,
+        models: Option<&std::path::Path>,
+    ) -> Vec<u8> {
+        let tile = Self::deploy_by(method, "tentaforge-tts", preset_id, models).await;
         let request: crate::api::openai::types::TTSRequest =
             serde_json::from_value(serde_json::json!({
                 "model": tile.model,
@@ -359,55 +392,90 @@ async fn the_tentaforge_encoders_embed_and_rerank() {
     assert_paris_is_ranked_first("LIVE_RERANK", ranked);
 }
 
-/// The engine's image on a machine with an RDNA4 card: the container is given
-/// the card as its driver's device nodes and answers through the bearer
-/// mounted into it. A model this machine already holds is copied into the
-/// container's models directory, so nothing is fetched but the engine's
-/// source.
+/// The engine's image on a machine with a card the engine serves: the
+/// container is given the card (an AMD card as its driver's device nodes, an
+/// NVIDIA card through `--gpus`), fetches the model its models root lacks and
+/// answers through the bearer mounted into it.
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs Docker, an AMD RDNA4 card and the network"]
+#[ignore = "needs Docker, a GPU the engine serves and the network"]
 async fn the_tentaforge_image_reranks_on_the_card() {
-    const MODEL: &str = "qwen3-reranker-0.6b-q8";
-    let held = std::env::var_os("XDG_CACHE_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".cache"))
-        })
-        .map(|cache| cache.join("tentaforge/models").join(MODEL));
-    let mut volume = None;
     let tile = LiveTile::deploy_by(
         DeployMethod::Docker,
         "tentaforge-rerank",
         "tentaforge-qwen3-reranker-0-6b-q8",
-        |home| {
-            let models = home.join("models");
-            let into = models.join("tentaforge/models");
-            std::fs::create_dir_all(&into).unwrap();
-            if let Some(held) = held.filter(|held| held.is_dir()) {
-                let copied = std::process::Command::new("cp")
-                    .arg("-r")
-                    .arg(&held)
-                    .arg(into.join(MODEL))
-                    .status()
-                    .unwrap();
-                assert!(copied.success());
-            }
-            volume = Some(models);
-        },
+        None,
     )
     .await;
     let ranked = tile.client.rerank_request(capital_question(&tile.model)).await;
     tile.stop().await;
-    // The container writes beside the model as its own user; only a container
-    // removes that.
-    let volume = volume.expect("the volume was prepared");
-    let _ = std::process::Command::new("docker")
-        .args(["run", "--rm", "-v"])
-        .arg(format!("{}:/data/models", volume.display()))
-        .args(["ubuntu:24.04", "rm", "-rf", "/data/models/tentaforge"])
-        .status();
     assert_paris_is_ranked_first("LIVE_DOCKER_RERANK", ranked);
+}
+
+/// **A tile fetches what it serves, into the node's one models root, and both
+/// roads serve that copy.** Over an empty models root the engine's container
+/// fetches the Polish voice and speaks; the files lie under
+/// `<models root>/tentaforge` and belong to the root's owner, not to the
+/// container's root; the native tile then speaks from the same files and
+/// fetches nothing. The root starts with a `tentaforge` directory that root
+/// owns and nobody else enters, as a container that ran as root left it. The
+/// voice runs on the CPU, so no card is needed.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker and the network"]
+async fn a_container_fetches_a_voice_and_the_native_tile_speaks_from_the_same_files() {
+    use std::os::unix::fs::MetadataExt;
+
+    const PRESET: &str = "tentaforge-piper-pl-darkman";
+    let polish = "Dzisiaj rano spadł pierwszy śnieg i całe miasto zrobiło się białe.";
+    let models = tempfile::tempdir().unwrap();
+    let root = Some(models.path());
+    let left_by_root = std::process::Command::new("docker")
+        .args(["run", "--rm", "-v"])
+        .arg(format!("{}:/data/models", models.path().display()))
+        .args(["ubuntu:24.04", "install", "-d", "-m", "0700"])
+        .arg("/data/models/tentaforge/models")
+        .status()
+        .unwrap();
+    assert!(left_by_root.success());
+    assert_ne!(
+        std::fs::metadata(models.path().join("tentaforge")).unwrap().uid(),
+        std::fs::metadata(models.path()).unwrap().uid(),
+        "the test's own user is not root"
+    );
+
+    let from_the_container =
+        LiveTile::speak_by(DeployMethod::Docker, PRESET, "pl", polish, root).await;
+    assert_eq!(&from_the_container[..4], b"RIFF");
+    let fetched = models
+        .path()
+        .join("tentaforge/models/piper-pl_pl-darkman-medium/.tenta-verified");
+    let after_the_container = std::fs::metadata(&fetched)
+        .expect("the container fetched the voice into the node's models root");
+    assert_eq!(
+        after_the_container.uid(),
+        std::fs::metadata(models.path()).unwrap().uid(),
+        "the container's engine writes as the owner of the models root"
+    );
+
+    let from_the_node =
+        LiveTile::speak_by(DeployMethod::NativeBinary, PRESET, "pl", polish, root).await;
+    assert_eq!(&from_the_node[..4], b"RIFF");
+    let after_the_node = std::fs::metadata(&fetched).unwrap();
+    assert_eq!(
+        (after_the_node.ino(), after_the_node.mtime(), after_the_node.mtime_nsec()),
+        (
+            after_the_container.ino(),
+            after_the_container.mtime(),
+            after_the_container.mtime_nsec()
+        ),
+        "the native tile fetched the voice again"
+    );
+    println!(
+        "LIVE_SHARED_VOICE container={}B node={}B",
+        from_the_container.len(),
+        from_the_node.len()
+    );
 }
 
 /// A stand-in for a built engine: a home whose `tenta` prints its words and
@@ -432,7 +500,7 @@ impl BuiltEngine {
         std::fs::write(home.path().join("engine/built-commit"), "built\n").unwrap();
         script(
             home.path().join("engine/src/runtime/target/release/tenta"),
-            "echo \"SERVED $*\"",
+            "echo \"SERVED $*\"\n[ \"$1\" = --version ] || echo \"CACHE ${XDG_CACHE_HOME:-none}\"",
         );
         // `git` fails unless the test says the source can be fetched, and then
         // names a commit that is not the built one; `cargo` records where it
@@ -466,6 +534,9 @@ impl BuiltEngine {
             .env_remove(super::DEPLOY_ENV)
             .env_remove("TENTAFORGE_DEPLOY_DONE")
             .env_remove("TENTAFLOW_CREDENTIAL_FILE")
+            .env_remove("TENTAFORGE_MODELS_ROOT")
+            .env_remove("HF_HOME")
+            .env_remove("XDG_CACHE_HOME")
             .env("PATH", path)
             .env("TENTAFORGE_HOME", self.home.path().join("engine"))
             .env("PORT", "1")
@@ -525,6 +596,33 @@ fn the_launcher_fetches_and_builds_at_a_deploy_alone() {
         std::fs::read_to_string(engine.home.path().join("engine/built-commit")).unwrap(),
         "moved\n"
     );
+}
+
+/// **The engine's models lie under the node's shared models root**: the root
+/// TentaFlow hands every native engine (`HF_HOME`), and in the image the
+/// directory that root is mounted at. Started by hand with neither, the engine
+/// keeps its own cache.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_launcher_keeps_the_engines_models_under_the_shared_root() {
+    let engine = BuiltEngine::new();
+    // A node's first engine may come before anything made the root.
+    let shared = engine.home.path().join("models");
+    let mounted = engine.home.path().join("mounted");
+    std::fs::create_dir_all(&mounted).unwrap();
+
+    let (served, _) = engine.start(&[("HF_HOME", shared.as_path())]);
+    assert!(served.contains(&format!("CACHE {}\n", shared.display())), "{served}");
+    assert!(shared.is_dir(), "the launcher makes a models root that is not there yet");
+
+    let (served, _) = engine.start(&[
+        ("HF_HOME", shared.as_path()),
+        ("TENTAFORGE_MODELS_ROOT", mounted.as_path()),
+    ]);
+    assert!(served.contains(&format!("CACHE {}\n", mounted.display())), "{served}");
+
+    let (served, _) = engine.start(&[]);
+    assert!(served.contains("CACHE none\n"), "{served}");
 }
 
 fn capital_question(model: &str) -> crate::api::openai::types::RerankRequest {
