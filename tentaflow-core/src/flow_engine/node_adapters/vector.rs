@@ -54,6 +54,11 @@ fn u64_to_u32(n: u64, what: &str) -> Result<u32> {
     })
 }
 
+/// Most fragments a search adds for the places its question names.
+const MAX_LOOKUP_PLACES: usize = 20;
+/// Documents read for a named place: the ones the search itself ranked first.
+const MAX_LOOKUP_DOCUMENTS: usize = 4;
+
 pub struct VectorNodeAdapter;
 
 impl VectorNodeAdapter {
@@ -425,6 +430,25 @@ impl VectorNodeAdapter {
         let filter = Self::merge_collection_filter(config_filter, envelope);
         let output_fields = parse_output_fields(node.config.get("output_fields"));
 
+        // Search by words beside search by meaning, when the block asks for it,
+        // the question's text travelled with its embedding and the namespace
+        // stores word vectors (one written before word search existed does not).
+        let question = envelope
+            .meta
+            .get("rag_query_text")
+            .and_then(|v| v.as_str())
+            .filter(|text| !text.trim().is_empty());
+        let by_words = node
+            .config
+            .get("lexical")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+            && ctx
+                .vectors
+                .stores_sparse(&org, addon, &namespace)
+                .map_err(|e| anyhow!("vector adapter: search: {e}"))?
+                == Some(true);
+
         // Wezel flow, ktory pyta o nieistniejaca przestrzen, to blad w grafie, a nie
         // pusty wynik — stad `missing_is_empty = false` (odwrotnie niz w Projektach).
         let hits = crate::services::vector::doc_vectors::search_namespace(
@@ -433,12 +457,40 @@ impl VectorNodeAdapter {
             addon,
             &namespace,
             &query,
+            question
+                .filter(|_| by_words)
+                .map(crate::services::vector::lexical::encode_query)
+                .as_ref(),
             top_k,
             filter.as_ref(),
             &output_fields,
             false,
         )
         .map_err(|e| anyhow!("vector adapter: search: {e}"))?;
+
+        // A question that names a place ("art. 31", "§ 5") is answered by that
+        // place, and a search by meaning or words ranks a provision by what it
+        // says, not by its number: the fragments standing at a named place go
+        // to the head of the list, where the reranker's `keep_top` keeps them.
+        let lookup = crate::flow_engine::node_adapters::setting_usize(
+            node,
+            "lookup_places",
+            0,
+            0,
+            MAX_LOOKUP_PLACES,
+        );
+        let mut hits = hits;
+        if let Some(question) = question.filter(|_| lookup > 0) {
+            let places = crate::services::document::outline::places_named(question);
+            if !places.is_empty() {
+                let found = Self::fragments_at(
+                    ctx, &org, addon, &namespace, &query, filter.as_ref(), &output_fields, &hits,
+                    &places, lookup,
+                )?;
+                hits.retain(|hit| found.iter().all(|f| f.ref_id != hit.ref_id));
+                hits.splice(0..0, found);
+            }
+        }
 
         // RAG E2.0 — realne cytaty z faktycznych hitów retrievalu wędrują w
         // envelope.meta["rag_citations"] (NIE zmyślony SELECT po stronie addona).
@@ -451,6 +503,77 @@ impl VectorNodeAdapter {
         );
         out.payload = FlowValue::Json(hits_to_json(&namespace, "search", hits));
         Ok(())
+    }
+
+    /// Fragments whose own place is one of `places`, read from the documents
+    /// the search already reached. The backend cannot be listed, so each
+    /// document is read through a search filtered to it.
+    #[allow(clippy::too_many_arguments)]
+    fn fragments_at(
+        ctx: &ExecutionContext,
+        org: &str,
+        addon: &str,
+        namespace: &str,
+        query: &[f32],
+        filter: Option<&Filter>,
+        output_fields: &[String],
+        hits: &[crate::services::vector::backend::SearchHit],
+        places: &[String],
+        limit: usize,
+    ) -> Result<Vec<crate::services::vector::backend::SearchHit>> {
+        use crate::services::document::outline;
+        let field = |hit: &crate::services::vector::backend::SearchHit, name: &str| {
+            hit.fields.iter().find(|f| f.name == name).map(|f| f.value.clone())
+        };
+        let mut documents: Vec<String> = Vec::new();
+        for hit in hits {
+            if let Some(FieldValue::Str(doc)) = field(hit, "doc_id") {
+                if !documents.contains(&doc) && documents.len() < MAX_LOOKUP_DOCUMENTS {
+                    documents.push(doc);
+                }
+            }
+        }
+        // (depth below the place, order in the document) — the fragment that
+        // IS the place comes before the ones inside it.
+        let mut found: Vec<((usize, i64), crate::services::vector::backend::SearchHit)> = Vec::new();
+        for doc in documents {
+            let of_document = Filter::Eq("doc_id".to_string(), FieldValue::Str(doc));
+            let scoped = match filter {
+                Some(outer) => Filter::And(vec![outer.clone(), of_document]),
+                None => of_document,
+            };
+            let fragments = crate::services::vector::doc_vectors::search_namespace(
+                &ctx.vectors,
+                org,
+                addon,
+                namespace,
+                query,
+                None,
+                crate::services::vector::doc_vectors::CLEANUP_SEARCH_K,
+                Some(&scoped),
+                output_fields,
+                false,
+            )
+            .map_err(|e| anyhow!("vector adapter: lookup: {e}"))?;
+            for fragment in fragments {
+                let Some(FieldValue::Str(text)) = field(&fragment, "text") else {
+                    continue;
+                };
+                let Some(context) = outline::context_of(&text) else {
+                    continue;
+                };
+                let depth = places.iter().filter_map(|place| outline::place_depth(context, place)).min();
+                if let Some(depth) = depth {
+                    let order = match field(&fragment, "chunk_index") {
+                        Some(FieldValue::Int(n)) => n,
+                        _ => 0,
+                    };
+                    found.push(((depth, order), fragment));
+                }
+            }
+        }
+        found.sort_by_key(|(rank, _)| *rank);
+        Ok(found.into_iter().take(limit).map(|(_, hit)| hit).collect())
     }
 
     /// Op hybrid: dense + sparse fuzja. Query Json{vector,sparse}; fusion z config.
@@ -575,13 +698,20 @@ fn json_to_field_value(v: &serde_json::Value, i: usize) -> Result<(FieldType, Fi
 
 /// Lista nazw pól metadanych do zwrócenia na każdym hicie.
 fn parse_output_fields(v: Option<&serde_json::Value>) -> Vec<String> {
-    v.and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
+    match v {
+        Some(serde_json::Value::Array(arr)) => arr
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect(),
+        // The builder edits this setting as one text field.
+        Some(serde_json::Value::String(list)) => list
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Parsuje filter AST z JSON (rekurencyjnie). `None` gdy brak. Wspiera

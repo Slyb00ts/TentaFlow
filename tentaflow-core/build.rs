@@ -1598,6 +1598,11 @@ mod services_manifest_build {
         pub input_modalities: Option<Vec<String>>,
         #[serde(default)]
         pub output_modalities: Option<Vec<String>>,
+        /// Mirror of the runtime `reasoning_levels`: without it the levels a
+        /// manifest declares never reach the catalog, and the agent editor
+        /// hides the reasoning field for every local model.
+        #[serde(default)]
+        pub reasoning_levels: Option<Vec<String>>,
         /// Mirror runtime `Engine.backend` — `"vllm"` for every vLLM-served
         /// engine. Must be carried through to the generated manifest so the GUI
         /// (deploy wizard + service editor) can gate the VRAM calculator on it.
@@ -1787,6 +1792,11 @@ mod services_manifest_build {
         pub input_modalities: Option<Vec<String>>,
         #[serde(default)]
         pub output_modalities: Option<Vec<String>>,
+        /// Mirror of the runtime `reasoning_levels`: without it the levels a
+        /// manifest declares never reach the catalog, and the agent editor
+        /// hides the reasoning field for every local model.
+        #[serde(default)]
+        pub reasoning_levels: Option<Vec<String>>,
         /// vLLM speculative decoding pairing (mirror of runtime
         /// `ModelPreset` fields). `speculator_method` flows through to
         /// `--speculative-config '{"method": ...}'` unchanged.

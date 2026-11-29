@@ -66,6 +66,10 @@ pub struct GenerateParams {
     pub repeat_penalty: f32,
     pub stop_sequences: Vec<String>,
     pub system_prompt: Option<String>,
+    /// The conversation behind `prompt`, for an engine that renders the model's
+    /// own chat template (llama.cpp reads it from the GGUF). `None` for plain
+    /// completion.
+    pub chat: Option<ChatConversation>,
     /// Hard cap on total context (prompt + generated) for the MLX runtime guard.
     /// 0 = use the model's native max. The Swift runner aborts with a clean
     /// "insufficient memory" error instead of OOMing when this is exceeded.
@@ -81,6 +85,13 @@ pub struct GenerateParams {
     /// Literal strings that switch the grammar on, so prose stays free and only
     /// the machine-readable part is forced into shape.
     pub grammar_triggers: Vec<String>,
+}
+
+/// Chat turns as (role, content) plus the thinking switch a template takes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatConversation {
+    pub messages: Vec<(String, String)>,
+    pub enable_thinking: bool,
 }
 
 /// Ceiling on a single answer, in tokens. Not a product limit — a guard against
@@ -117,6 +128,7 @@ impl Default for GenerateParams {
             repeat_penalty: 1.0,
             stop_sequences: vec![],
             system_prompt: None,
+            chat: None,
             // Unconstrained by default: a grammar is opt-in per request.
             grammar: String::new(),
             grammar_triggers: Vec::new(),
@@ -306,8 +318,8 @@ pub trait InferenceEngine: Send + Sync {
     /// Zaladuj model z podanej sciezki. `deploy_params` niesie typed
     /// load-time tunables — llama-cpp czyta `ctx_size`/`n_gpu_layers`/
     /// `threads`/`batch_size`, MLX nic z load-time nie konsumuje
-    /// (deploy defaults zywa w `InferenceManager.active_deploy_params`
-    /// i sa materializowane przy kazdym `generate`).
+    /// (deploy defaults zyja przy modelu w `InferenceManager` i sa
+    /// materializowane przy kazdym `generate`).
     async fn load_model(
         &self,
         model_path: &Path,
@@ -343,137 +355,118 @@ pub trait InferenceEngine: Send + Sync {
     }
 }
 
-/// Manager silnikow inferencji — wybiera odpowiedni backend.
-/// **Singleton invariant:** jeden active embedded LLM per host process
-/// (architektura `OnceLock<Arc<RwLock<InferenceManager>>>` w
-/// `shared_inference_manager`). Deploy drugiego embedded LLM podmienia
-/// active_engine + active_deploy_params.
+/// One embedded model resident in this process, with the engine that holds it.
+struct LoadedModel {
+    engine: Arc<dyn InferenceEngine>,
+    /// Typed deploy params of this model: load-time tunables were consumed by
+    /// the engine, request-time defaults are read per request by
+    /// `LocalInferenceHandler` as the baseline under the request's own values.
+    deploy_params: DeployParamsSnapshot,
+}
+
+/// Registry of the embedded generation models of this process, keyed by the
+/// model name the router resolves a request to.
+///
+/// Every loaded model owns its engine instance, so several stay resident side
+/// by side and a request reaches exactly the model it named. A single shared
+/// engine cannot do that: loading a second model replaced the first while its
+/// name stayed routable, and requests for it were answered by the newcomer.
 pub struct InferenceManager {
-    engines: Vec<Box<dyn InferenceEngine>>,
-    active_engine: Option<usize>,
-    /// Typed deploy params aktualnego modelu. Ustawiane przy `load_model`,
-    /// czyszczone w `unload_model`. `LocalInferenceHandler` czyta przez
-    /// `get_deploy_params()` i materializuje do `GenerateParams` jako
-    /// baseline (request override z OpenAI API ma priorytet wyzszy).
-    active_deploy_params: DeployParamsSnapshot,
+    models: std::collections::HashMap<String, LoadedModel>,
 }
 
 impl InferenceManager {
     pub fn new() -> Self {
-        #[allow(unused_mut)]
-        let mut engines: Vec<Box<dyn InferenceEngine>> = Vec::new();
-
-        // Rejestruj dostepne backendy
-        #[cfg(feature = "inference-llamacpp")]
-        {
-            engines.push(Box::new(llamacpp::LlamaCppEngine::new()));
-        }
-
-        // MLX przez Swift bridge — wymaga zarejestrowanych callbackow z
-        // libMLXBridge.dylib (bootstrap w tentaflow/src/mlx_swift_init.rs).
-        // Bez bridge'a engine nie pojawia sie na liscie.
-        #[cfg(feature = "inference-mlx")]
-        {
-            if mlx_swift_bridge::is_available() {
-                engines.push(Box::new(mlx_swift_bridge::MlxSwiftEngine::new()));
-            }
-        }
-
         Self {
-            engines,
-            active_engine: None,
-            active_deploy_params: DeployParamsSnapshot::default(),
+            models: std::collections::HashMap::new(),
         }
     }
 
-    /// Snapshot aktualnych deploy params. `LocalInferenceHandler` woła to
-    /// per chat completion request zeby zbudowac `GenerateParams` z
-    /// `default_temperature`/`default_max_tokens`/`default_top_p` z
-    /// `mlx` mapy jako baseline.
-    /// Context window of the loaded model, when an engine is active.
-    ///
-    /// Feeds the response budget: an answer is capped by what the model can
-    /// actually hold, not by a constant. See `default_response_budget`.
-    pub fn active_context_length(&self) -> Option<u32> {
-        let idx = self.active_engine?;
-        let info = self.engines.get(idx)?.model_info()?;
-        (info.context_length > 0).then_some(info.context_length)
+    /// Backends this binary can load a model with.
+    pub fn available_backends() -> Vec<String> {
+        #[allow(unused_mut)]
+        let mut backends: Vec<String> = Vec::new();
+        #[cfg(feature = "inference-llamacpp")]
+        backends.push("llamacpp".to_string());
+        // MLX runs through the Swift bridge, which exists only after its
+        // callbacks were registered from libMLXBridge.dylib at startup.
+        #[cfg(feature = "inference-mlx")]
+        if mlx_swift_bridge::is_available() {
+            backends.push("mlx".to_string());
+        }
+        backends
     }
 
-    pub fn get_deploy_params(&self) -> DeployParamsSnapshot {
-        self.active_deploy_params.clone()
+    fn new_engine(backend: &str) -> Option<Arc<dyn InferenceEngine>> {
+        match backend {
+            #[cfg(feature = "inference-llamacpp")]
+            "llamacpp" => Some(Arc::new(llamacpp::LlamaCppEngine::new())),
+            #[cfg(feature = "inference-mlx")]
+            "mlx" if mlx_swift_bridge::is_available() => {
+                Some(Arc::new(mlx_swift_bridge::MlxSwiftEngine::new()))
+            }
+            _ => None,
+        }
     }
 
-    /// Lista dostepnych backendow
-    pub fn available_backends(&self) -> Vec<String> {
-        self.engines
-            .iter()
-            .map(|e| e.backend_name().to_string())
-            .collect()
+    /// Engine and deploy params of a loaded model.
+    pub fn model(
+        &self,
+        model_name: &str,
+    ) -> Option<(Arc<dyn InferenceEngine>, DeployParamsSnapshot)> {
+        self.models
+            .get(model_name)
+            .map(|m| (m.engine.clone(), m.deploy_params.clone()))
     }
 
-    /// Aktywny silnik (jesli model zaladowany)
-    pub fn active_engine(&self) -> Option<&dyn InferenceEngine> {
-        self.active_engine
-            .and_then(|i| self.engines.get(i).map(|e| e.as_ref()))
+    /// Names of the models currently resident.
+    pub fn loaded_models(&self) -> Vec<String> {
+        self.models.keys().cloned().collect()
     }
 
-    /// Zaladuj model — automatycznie wybierze backend na podstawie formatu.
-    /// `deploy_params` niesie typed load-time tunables (czytane przez
-    /// llama-cpp) i request-time defaults (czytane przez MLX z
-    /// `active_deploy_params`).
+    /// Loads `model_path` under `model_name`. The backend comes from
+    /// `preferred_backend`, otherwise from the path: a directory of safetensors
+    /// is MLX, a `.gguf` file is llama.cpp. A model already resident under the
+    /// same name is released first, so a redeploy reloads in place.
     pub async fn load_model(
         &mut self,
+        model_name: &str,
         model_path: &Path,
         deploy_params: DeployParamsSnapshot,
         preferred_backend: Option<&str>,
     ) -> anyhow::Result<ModelInfo> {
-        let ext = model_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("");
-
-        let engine_idx = if let Some(backend) = preferred_backend {
-            self.engines
-                .iter()
-                .position(|e| e.backend_name() == backend)
-                .ok_or_else(|| anyhow::anyhow!("Backend '{}' nie jest dostepny", backend))?
-        } else if model_path.is_dir() {
-            // Katalog z plikami safetensors -> backend MLX
-            self.engines
-                .iter()
-                .position(|e| e.backend_name() == "mlx")
-                .or_else(|| self.engines.iter().position(|_| true))
-                .ok_or_else(|| anyhow::anyhow!("Brak backendu MLX dla katalogu modelu"))?
-        } else {
-            match ext {
-                "gguf" => self
-                    .engines
-                    .iter()
-                    .position(|e| e.backend_name() == "llamacpp"),
-                "safetensors" | "mlx" => {
-                    self.engines.iter().position(|e| e.backend_name() == "mlx")
-                }
-                _ => self.engines.iter().position(|_| true),
-            }
-            .ok_or_else(|| anyhow::anyhow!("Brak backendu obslugujacego format '{}'", ext))?
+        let backend = match preferred_backend {
+            Some(backend) => backend,
+            None if model_path.is_dir() => "mlx",
+            None => match model_path.extension().and_then(|e| e.to_str()) {
+                Some("gguf") => "llamacpp",
+                Some("safetensors") | Some("mlx") => "mlx",
+                other => anyhow::bail!(
+                    "Brak backendu obslugujacego format '{}'",
+                    other.unwrap_or("")
+                ),
+            },
         };
+        let engine = Self::new_engine(backend)
+            .ok_or_else(|| anyhow::anyhow!("Backend '{}' nie jest dostepny", backend))?;
 
-        let info = self.engines[engine_idx]
-            .load_model(model_path, &deploy_params)
-            .await?;
-        self.active_engine = Some(engine_idx);
-        self.active_deploy_params = deploy_params;
+        self.unload_model(model_name).await?;
+        let info = engine.load_model(model_path, &deploy_params).await?;
+        self.models.insert(
+            model_name.to_string(),
+            LoadedModel {
+                engine,
+                deploy_params,
+            },
+        );
         Ok(info)
     }
 
-    /// Wyladuj model. Czysci tez `active_deploy_params` zeby kolejne
-    /// request po unload nie czytaly stale wartosci poprzedniego modelu.
-    pub async fn unload_model(&mut self) -> anyhow::Result<()> {
-        if let Some(idx) = self.active_engine {
-            self.engines[idx].unload_model().await?;
-            self.active_engine = None;
-            self.active_deploy_params = DeployParamsSnapshot::default();
+    /// Releases the model held under `model_name`; other models stay resident.
+    /// A request already generating keeps its engine alive until it finishes.
+    pub async fn unload_model(&mut self, model_name: &str) -> anyhow::Result<()> {
+        if let Some(loaded) = self.models.remove(model_name) {
+            loaded.engine.unload_model().await?;
         }
         Ok(())
     }

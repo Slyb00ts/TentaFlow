@@ -1,10 +1,10 @@
 // ===== File: inference/llama_aux.rs — in-process llama.cpp embedding and reranker models =====
 //
-// `InferenceManager` holds exactly one active generation engine, so an
-// embedding or reranker GGUF loaded there would evict the chat model (and the
-// next one evicts it). These models are small and serve different surfaces, so
-// each gets its own `LlamaRuntime` here, keyed by the service's engine id — the
-// one key the stop and eviction paths (`model_residency::unload_engine`) know.
+// `InferenceManager` holds the generation models, keyed by model name. An
+// embedding or reranker GGUF is not a generation engine: it needs only a
+// `LlamaRuntime`, and the stop and eviction paths
+// (`model_residency::unload_engine`) know it by the service's engine id, so
+// these models live here under that key.
 
 use std::collections::HashMap;
 use std::path::Path;

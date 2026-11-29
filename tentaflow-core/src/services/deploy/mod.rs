@@ -1041,7 +1041,13 @@ pub async fn stop(
     // LLM zostawial wagi w pamieci, czyli dokladnie objaw opisany wyzej jako
     // powod, dla ktorego to miejsce powstalo.
     if svc.deploy_method == DM::NativeEmbedded {
-        crate::services::model_residency::unload_engine(&svc.category, &svc.engine_id).await;
+        let llm_model = embedded::embedded_llm_model_name(&svc.engine_id, &svc.config_json);
+        crate::services::model_residency::unload_engine(
+            &svc.category,
+            &svc.engine_id,
+            llm_model.as_deref(),
+        )
+        .await;
     }
 
     // The bearer minted for this start dies with the process it was handed to;

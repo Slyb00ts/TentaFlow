@@ -23,6 +23,7 @@ import '/js/components/tf-table.js';
 import '/js/components/tf-alert.js';
 import { PROCESS_RETRY_LIMITS, CRITIC_CRITERIA_MAX_BYTES, processCriteriaBytes, processNodeKind, processAgentPreset, processAgentIterationLimit, processTimeoutCeiling, processTimeoutProblem, processRetryMode, processRetryChange, processRetryProblems, processSortedAgents, processBoundaryKind, processBoundaryHosts, processBody, processBlockTemplate, processBlockLabel, processNodeWarnings, processWarningText, processResultRouting, processRoutingTextKeys, processVerificationMode, processVerificationFor, processHandlerName, processBodyLabels, processDistinctLabels, processExplainError, processNodeLabels, processElementNames, processStartEntryLabels, processItemLabels } from './bpmn.js';
 import { openProcessCallPreview } from './process-monitor.js';
+import { ModelModalities } from './model-modalities.js';
 
 const RETRY_POLICY_KEYS = ['retryAttempts', 'retryDelaySeconds', 'retryBackoff', 'retryFactorPercent', 'retryMaxDelaySeconds'];
 const PROCESS_RETRY_MAX_ATTEMPTS = PROCESS_RETRY_LIMITS.attempts;
@@ -226,6 +227,12 @@ async function loadDynamicEnumOptions(source, category) {
           value: a.id || '',
           label: a.display_name || a.name || a.id || '',
         }));
+    }
+    if (source === 'reasoning_levels') {
+      // What an `agent` block may ask of its agent: every level some model of
+      // the catalog declares, plus the explicit switch-off.
+      await ModelModalities.load();
+      return [...ModelModalities.allReasoningLevels(), 'none'].map((level) => ({ value: level, label: level }));
     }
     if (source === 'projects') {
       // Project picker (project_knowledge node): active projects only. The

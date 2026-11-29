@@ -25,6 +25,7 @@ use crate::flow_engine::envelope::{EnvelopeDelta, FlowEnvelope, FlowValue, NodeI
 use crate::flow_engine::node_adapter::{
     ExecutionContext, NodeAdapter, PortSpec, StreamProducerAdapter,
 };
+use crate::flow_engine::node_adapters::agent_context::BLOCK_REASONING_META;
 use crate::flow_engine::subflow_runner::{SubflowRunnerSlot, MAX_SUBFLOW_DEPTH};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 
@@ -175,6 +176,22 @@ impl AgentNodeAdapter {
         child_input
             .meta
             .insert("agent_id".into(), Value::String(agent.id.clone()));
+        // A level named on the block applies to this call only; the key is
+        // always rewritten, so one block's choice never reaches the next
+        // agent block fed by the same envelope.
+        match node
+            .config
+            .get("reasoning_effort")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|level| !level.is_empty())
+        {
+            Some(level) => child_input.meta.insert(
+                BLOCK_REASONING_META.into(),
+                Value::String(level.to_string()),
+            ),
+            None => child_input.meta.remove(BLOCK_REASONING_META),
+        };
         // The nested agent keeps the caller's run row (depth, fan-out and the
         // run log stay one account) but must not be able to claim the caller's
         // process step: the claim is swapped for a marker that only narrows.
@@ -575,6 +592,36 @@ mod tests {
         assert_eq!(out.context.messages[0].text(), Some("parent msg"));
         // Internal control signals must not leak either.
         assert!(out.meta.get("harness_done").is_none());
+    }
+
+    #[tokio::test]
+    async fn the_block_hands_its_reasoning_level_to_the_agent_and_clears_a_stale_one() {
+        let pool = db();
+        seed_agent(&pool, "agent-r", "reasoner", None, true);
+        let (_registry, runner) = registry_and_runner(pool.clone());
+        let adapter = AgentNodeAdapter::new(service(pool.clone()), runner);
+
+        let (_, child, _, _) = adapter
+            .prepare(
+                &node(json!({"agent_id": "agent-r", "reasoning_effort": "high"})),
+                &[input(FlowEnvelope::empty())],
+                &stub_ctx(),
+            )
+            .await
+            .expect("prepare");
+        assert_eq!(child.meta.get(BLOCK_REASONING_META), Some(&json!("high")));
+
+        let mut env = FlowEnvelope::empty();
+        env.meta.insert(BLOCK_REASONING_META.into(), json!("high"));
+        let (_, child, _, _) = adapter
+            .prepare(
+                &node(json!({"agent_id": "agent-r", "reasoning_effort": ""})),
+                &[input(env)],
+                &stub_ctx(),
+            )
+            .await
+            .expect("prepare");
+        assert!(child.meta.get(BLOCK_REASONING_META).is_none());
     }
 
     #[tokio::test]

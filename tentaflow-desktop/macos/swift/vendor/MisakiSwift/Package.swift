@@ -23,7 +23,7 @@ let package = Package(
     // requirement overrides it.
     .package(
       url: "https://github.com/PrismML-Eng/mlx-swift.git",
-      revision: "9c3a80a4ce8be105540e378c2a703bfc9de57f25"
+      revision: "6ec1d330e67437561a7a8b426ff3e628bf4d15ec"
     ),
     .package(url: "https://github.com/mlalma/MLXUtilsLibrary.git", exact: "0.0.6")
   ],

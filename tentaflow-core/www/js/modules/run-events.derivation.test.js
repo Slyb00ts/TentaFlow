@@ -197,3 +197,38 @@ test('request_finished is described by its status label; an unknown status stays
   assert.equal(finishStatusLabel('failed'), 'events.status_failed');
   assert.equal(finishStatusLabel('mystery'), 'mystery');
 });
+
+test('two blocks of one type running side by side keep their own spans and rows', () => {
+  const rows = [
+    row(1, 'step_start', 1000, { step: 'agent' }, { nodeId: 'judge' }),
+    row(2, 'step_start', 1005, { step: 'agent' }, { nodeId: 'critic' }),
+    // The SECOND block finishes first; pairing by type would cross the spans.
+    row(3, 'step_end', 1100, { step: 'agent', status: 'ok' }, { nodeId: 'critic' }),
+    row(4, 'step_end', 1900, { step: 'agent', status: 'ok' }, { nodeId: 'judge' }),
+    row(5, 'step_start', 1900, { step: 'output' }, { nodeId: 'out' }),
+    row(6, 'step_end', 1901, { step: 'output', status: 'ok' }, { nodeId: 'out' }),
+  ];
+  const byId = new Map(deriveTimeline(rows).map((r) => [r.id, r]));
+  assert.equal(byId.get('run-1#1').duration, 900);
+  assert.equal(byId.get('run-1#2').duration, 95);
+  assert.equal(byId.get('run-1#1').name, 'judge', 'a step is named after its block');
+  assert.equal(byId.get('run-1#1').row, 0);
+  assert.equal(byId.get('run-1#2').row, 1, 'an overlapping step takes a row of its own');
+  assert.equal(byId.get('run-1#5').row, 0, 'a later step reuses the freed row');
+});
+
+test('rows after a turn ends belong to no turn and to a stretch of their own', () => {
+  const rows = [
+    row(1, 'request_started', 1000, {}),
+    row(2, 'turn_start', 1010, { turn: 1 }),
+    row(3, 'step_start', 1010, { step: 'llm' }, { nodeId: 'm1' }),
+    row(4, 'step_end', 1500, { step: 'llm', status: 'ok' }, { nodeId: 'm1' }),
+    row(5, 'turn_end', 1500, { turn: 1, status: 'completed' }),
+    row(6, 'step_start', 1500, { step: 'rag_finalize' }, { nodeId: 'finalize' }),
+    row(7, 'step_end', 1501, { step: 'rag_finalize', status: 'ok' }, { nodeId: 'finalize' }),
+  ];
+  deriveTimeline(rows);
+  assert.deepEqual(rows.map((r) => r.turn), [null, 1, 1, 1, 1, null, null]);
+  assert.deepEqual(rows.map((r) => r.segment), [0, 1, 1, 1, 1, 2, 2]);
+  assert.equal(rows[4].durationMs, 490, 'the turn_end row still states the turn span');
+});

@@ -173,7 +173,7 @@ impl ModelResidency {
                 .collect()
         };
         for (name, info) in to_evict {
-            unload_engine(&info.category, &info.engine_id).await;
+            unload_engine(&info.category, &info.engine_id, Some(&name)).await;
             info!(
                 "model_residency: evicted '{}' (load {})",
                 name, new_category
@@ -188,7 +188,7 @@ impl ModelResidency {
             res.drain().collect()
         };
         for (name, info) in drained {
-            unload_engine(&info.category, &info.engine_id).await;
+            unload_engine(&info.category, &info.engine_id, Some(&name)).await;
             info!("model_residency: evicted '{}'", name);
         }
     }
@@ -220,7 +220,7 @@ impl ModelResidency {
                         .collect()
                 };
                 for (name, info) in stale {
-                    unload_engine(&info.category, &info.engine_id).await;
+                    unload_engine(&info.category, &info.engine_id, Some(&name)).await;
                     info!("model_residency: idle-unloaded '{}'", name);
                 }
             }
@@ -277,7 +277,10 @@ pub fn trigger_memory_unload() {
 /// zostala uzupelniona, tylko usunieta: dwa recznie utrzymywane spisy rozjada
 /// sie znowu przy nastepnej kategorii, a jedno miejsce nie ma z czym sie
 /// rozjechac.
-pub(crate) async fn unload_engine(category: &str, engine_id: &str) {
+///
+/// `llm_model` names the model to release from `InferenceManager`, which keeps
+/// several resident at once; the other categories are keyed by engine id.
+pub(crate) async fn unload_engine(category: &str, engine_id: &str, llm_model: Option<&str>) {
     use crate::services::manifest::Category;
 
     let Some(parsed) = Category::from_category_tag(category) else {
@@ -296,13 +299,20 @@ pub(crate) async fn unload_engine(category: &str, engine_id: &str) {
     // pamieci.
     match parsed {
         Category::Llm => {
+            let Some(model) = llm_model else {
+                warn!(
+                    "model_residency: unload LLM '{}' without a resolvable model name",
+                    engine_id
+                );
+                return;
+            };
             if let Err(e) = crate::inference::shared_inference_manager()
                 .write()
                 .await
-                .unload_model()
+                .unload_model(model)
                 .await
             {
-                warn!("model_residency: unload LLM '{}' failed: {}", engine_id, e);
+                warn!("model_residency: unload LLM '{}' failed: {}", model, e);
             }
         }
         Category::Stt => {

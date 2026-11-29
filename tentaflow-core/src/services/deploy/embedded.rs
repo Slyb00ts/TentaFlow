@@ -33,6 +33,56 @@ struct EmbeddedLlmSelection {
     model_file: Option<String>,
 }
 
+/// The model an embedded engine loads, from its manifest and the service's
+/// stored config: an explicit `model_repo` wins, then the chosen preset, then
+/// the manifest's recommended or first preset.
+fn select_embedded_model(
+    manifest: &ServiceManifest,
+    user_config: &serde_json::Value,
+) -> Option<EmbeddedLlmSelection> {
+    let text = |key: &str| {
+        user_config
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+
+    if let Some(repo) = text("model_repo") {
+        return Some(EmbeddedLlmSelection {
+            model_name: repo.to_string(),
+            repo: repo.to_string(),
+            quantization: None,
+            model_file: text("model_file").map(str::to_string),
+        });
+    }
+
+    let preset = text("model_preset_id")
+        .and_then(|id| manifest.model_presets.iter().find(|p| p.id == id))
+        .or_else(|| manifest.model_presets.iter().find(|p| p.recommended))
+        .or_else(|| manifest.model_presets.first());
+
+    preset.map(|p: &ModelPreset| EmbeddedLlmSelection {
+        model_name: p.id.clone(),
+        repo: p.repo.clone(),
+        quantization: p.quantization.clone(),
+        model_file: None,
+    })
+}
+
+/// Name under which an embedded LLM service keeps its model resident in
+/// `InferenceManager`. The stop and eviction paths hold only the service row,
+/// and with several models resident they must release that service's model and
+/// no other.
+pub(crate) fn embedded_llm_model_name(engine_id: &str, config_json: &str) -> Option<String> {
+    let manifest = crate::services::manifest::registry().by_id(engine_id)?;
+    if manifest.engine.category != Category::Llm {
+        return None;
+    }
+    let user_config: serde_json::Value = serde_json::from_str(config_json).ok()?;
+    select_embedded_model(manifest, &user_config).map(|s| s.model_name)
+}
+
 pub struct EmbeddedDeploy {
     manifest: ServiceManifest,
     user_config: serde_json::Value,
@@ -565,44 +615,7 @@ impl EmbeddedDeploy {
         if self.manifest.engine.category != Category::Llm && !self.uses_llamacpp() {
             return None;
         }
-
-        if let Some(repo) = self
-            .user_config
-            .get("model_repo")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return Some(EmbeddedLlmSelection {
-                model_name: repo.to_string(),
-                repo: repo.to_string(),
-                quantization: None,
-                model_file: self
-                    .user_config
-                    .get("model_file")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string),
-            });
-        }
-
-        let preset = self
-            .user_config
-            .get("model_preset_id")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .and_then(|id| self.manifest.model_presets.iter().find(|p| p.id == id))
-            .or_else(|| self.manifest.model_presets.iter().find(|p| p.recommended))
-            .or_else(|| self.manifest.model_presets.first());
-
-        preset.map(|p: &ModelPreset| EmbeddedLlmSelection {
-            model_name: p.id.clone(),
-            repo: p.repo.clone(),
-            quantization: p.quantization.clone(),
-            model_file: None,
-        })
+        select_embedded_model(&self.manifest, &self.user_config)
     }
 
     async fn prepare_embedded_model(&self) -> DeployResult<Option<PathBuf>> {
@@ -645,8 +658,7 @@ impl EmbeddedDeploy {
             // Sprawdzenie jest tanie i wyklucza wylacznie przypadek, ktory i tak
             // nie ma szansy sie powiesc.
             {
-                let shared = crate::inference::shared_inference_manager();
-                let available = shared.read().await.available_backends();
+                let available = crate::inference::InferenceManager::available_backends();
                 if !available.iter().any(|b| b == preferred_backend) {
                     let hint = self
                         .manifest
@@ -889,7 +901,12 @@ impl EmbeddedDeploy {
             let shared = crate::inference::shared_inference_manager();
             let mut manager = shared.write().await;
             let info = manager
-                .load_model(&load_path, deploy_params, Some(preferred_backend))
+                .load_model(
+                    &selection.model_name,
+                    &load_path,
+                    deploy_params,
+                    Some(preferred_backend),
+                )
                 .await
                 .map_err(|e| {
                     DeployError::Other(format!(

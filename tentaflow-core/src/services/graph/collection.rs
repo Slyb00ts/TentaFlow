@@ -69,7 +69,10 @@ use std::sync::{Arc, RwLock};
 
 use dashmap::DashMap;
 
-use super::backend::{CozoBackend, GraphBackend, GraphEngine};
+use super::backend::{
+    CozoBackend, GraphBackend, GraphEngine, MENTION_REL, PASSAGE_LABEL, PENDING_PROPS,
+    TOMBSTONE_LABEL,
+};
 use super::csr::Csr;
 use super::error::{GraphError, Result};
 use super::provenance::{self, DocRemoval};
@@ -171,6 +174,72 @@ pub struct GraphManager {
     /// On-disk directory override — production uses `dirs::home_dir()`, tests
     /// inject a tempdir (see `tests::tempdir`) so they do not litter `~`.
     root_override: Option<PathBuf>,
+}
+
+/// Reads one row `[src, rel, dst, props, provenance, source props, target
+/// props, group]` of a fact query.
+fn stated_fact(row: &[cozo::DataValue]) -> StatedFact {
+    let text = |i: usize| {
+        row.get(i)
+            .and_then(|v| v.get_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let name = |props: String, id: &str| {
+        serde_json::from_str::<serde_json::Value>(&props)
+            .ok()
+            .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(str::to_string))
+            .unwrap_or_else(|| id.to_string())
+    };
+    let (src, dst) = (text(0), text(2));
+    StatedFact {
+        src_name: name(text(5), &src),
+        dst_name: name(text(6), &dst),
+        src,
+        rel: text(1),
+        dst,
+        props: text(3),
+        provenance: text(4),
+        group: text(7),
+    }
+}
+
+/// A fact in use, with the names of its two entities and the documents that
+/// stated it.
+#[derive(Debug, Clone)]
+pub struct StatedFact {
+    pub src: String,
+    pub rel: String,
+    pub dst: String,
+    pub src_name: String,
+    pub dst_name: String,
+    pub props: String,
+    pub provenance: String,
+    /// What the fact shares with the others of its group besides the source.
+    pub group: String,
+}
+
+/// One live entity of a [`GraphSnapshot`]; `props` is the stored JSON string.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphSnapshotNode {
+    pub id: String,
+    pub label: String,
+    pub props: String,
+    /// How many documents name this entity (its provenance set).
+    pub doc_count: usize,
+}
+
+/// What [`GraphManager::snapshot`] returns: a bounded page of the live graph
+/// and the totals it was cut from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphSnapshot {
+    pub nodes: Vec<GraphSnapshotNode>,
+    /// `(source id, relation, target id)`.
+    pub edges: Vec<(String, String, String)>,
+    pub node_total: u64,
+    pub edge_total: u64,
+    /// Stated facts held back by the frequency gate.
+    pub pending_total: u64,
 }
 
 impl GraphManager {
@@ -745,6 +814,306 @@ impl GraphManager {
     /// Edge count of the collection (from Cozo, the source of truth). Read lock.
     pub fn edge_count(&self, org_id: &str, addon_id: &str, collection: &str) -> Result<u64> {
         self.with_read(org_id, addon_id, collection, |b| b.edge_count())
+    }
+
+    /// Live entities and relations of a collection, for showing a graph to a
+    /// person: at most `limit` of each, plus the totals. `None` for a collection
+    /// that was never created (reading must not create it).
+    pub fn snapshot(
+        &self,
+        org_id: &str,
+        addon_id: &str,
+        collection: &str,
+        limit: usize,
+    ) -> Result<Option<GraphSnapshot>> {
+        if !self.collection_exists(org_id, addon_id, collection)? {
+            return Ok(None);
+        }
+        let text = |row: &[cozo::DataValue], i: usize| {
+            row.get(i)
+                .and_then(|v| v.get_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        self.with_read(org_id, addon_id, collection, |b| {
+            // An entity is shown when a stated fact involves it; one that is only
+            // mentioned stays in the store without cluttering the view.
+            let rules = format!(
+                "stated[src, rel, dst, props] := *edges{{src, rel, dst, alive, props}}, \
+                 alive == true, rel != '{MENTION_REL}'\n\
+                 fact[src, rel, dst] := stated[src, rel, dst, props], props != '{PENDING_PROPS}'\n\
+                 pending[src, rel, dst] := stated[src, rel, dst, props], props == '{PENDING_PROPS}'\n\
+                 linked[id] := fact[id, _, _]\n\
+                 linked[id] := fact[_, _, id]\n\
+                 entity[id, label, props, provenance] := linked[id], \
+                 *nodes{{id, label, props, provenance}}, label != '{TOMBSTONE_LABEL}', \
+                 label != '{PASSAGE_LABEL}'\n"
+            );
+            let count = |head: &str| -> Result<u64> {
+                let rows = b.run_query(&format!("{rules}{head}"))?;
+                Ok(rows
+                    .rows
+                    .first()
+                    .and_then(|r| r.first())
+                    .and_then(|v| v.get_int())
+                    .unwrap_or(0)
+                    .max(0) as u64)
+            };
+            let nodes = b
+                .run_query(&format!(
+                    "{rules}?[id, label, props, provenance] := \
+                     entity[id, label, props, provenance] :order id :limit {limit}"
+                ))?
+                .rows
+                .iter()
+                .map(|row| GraphSnapshotNode {
+                    id: text(row, 0),
+                    label: text(row, 1),
+                    props: text(row, 2),
+                    doc_count: provenance::doc_ids_of(&text(row, 3)).len(),
+                })
+                .collect();
+            let edges = b
+                .run_query(&format!(
+                    "{rules}?[src, rel, dst] := fact[src, rel, dst] \
+                     :order src, rel, dst :limit {limit}"
+                ))?
+                .rows
+                .iter()
+                .map(|row| (text(row, 0), text(row, 1), text(row, 2)))
+                .collect();
+            Ok(Some(GraphSnapshot {
+                nodes,
+                edges,
+                node_total: count("?[count(id)] := entity[id, _, _, _]")?,
+                edge_total: count("?[count(src)] := fact[src, _, _]")?,
+                pending_total: count("?[count(src)] := pending[src, _, _]")?,
+            }))
+        })
+    }
+
+    /// Decides which stated facts are in use. A fact's kind is its relation
+    /// name (with the two entity types when `with_types`); a kind stated fewer
+    /// than `min_frequency` times in the whole collection is held back as
+    /// pending, and released again once it recurs. Returns `(active, pending)`.
+    ///
+    /// Run after a document was written: a model reading one fragment produces
+    /// plenty of one-off relations, and what repeats across the collection is
+    /// what its documents are actually about.
+    pub fn apply_frequency_gate(
+        &self,
+        org_id: &str,
+        addon_id: &str,
+        collection: &str,
+        min_frequency: usize,
+        with_types: bool,
+    ) -> Result<(u64, u64)> {
+        if !self.collection_exists(org_id, addon_id, collection)? {
+            return Ok((0, 0));
+        }
+        self.with_write(org_id, addon_id, collection, None, |b| {
+            let rows = b.run_query(&format!(
+                "?[src, rel, dst, props, ls, ld] := *edges{{src, rel, dst, props, alive}}, \
+                 alive == true, rel != '{MENTION_REL}', \
+                 *nodes{{id: src, label: ls}}, *nodes{{id: dst, label: ld}}"
+            ))?;
+            let text = |row: &[cozo::DataValue], i: usize| {
+                row.get(i)
+                    .and_then(|v| v.get_str())
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let kind = |row: &[cozo::DataValue]| {
+                if with_types {
+                    format!(
+                        "{}|{}|{}",
+                        text(row, 4).to_lowercase(),
+                        text(row, 1),
+                        text(row, 5).to_lowercase()
+                    )
+                } else {
+                    text(row, 1)
+                }
+            };
+            let mut frequency: std::collections::HashMap<String, usize> =
+                std::collections::HashMap::new();
+            for row in &rows.rows {
+                *frequency.entry(kind(row)).or_default() += 1;
+            }
+            let (mut active, mut pending) = (0u64, 0u64);
+            for row in &rows.rows {
+                let props = text(row, 3);
+                let hold = frequency[&kind(row)] < min_frequency;
+                // Only the gate's own two states are rewritten; props another
+                // writer put on an edge are not the gate's to replace.
+                let wanted = match (hold, props.as_str()) {
+                    (true, "{}") => Some(PENDING_PROPS),
+                    (false, PENDING_PROPS) => Some("{}"),
+                    _ => None,
+                };
+                if let Some(props) = wanted {
+                    b.set_edge_props(&text(row, 0), &text(row, 1), &text(row, 2), props)?;
+                }
+                if hold && (wanted.is_some() || props == PENDING_PROPS) {
+                    pending += 1;
+                } else {
+                    active += 1;
+                }
+            }
+            Ok((active, pending))
+        })
+    }
+
+    /// Facts in use that share a source with at least one other fact pointing
+    /// elsewhere — the only place two facts can contradict each other. What
+    /// else they must share is the caller's choice: the relation name, or
+    /// (`by_target_type`) only the type of the target, which also brings
+    /// together one claim worded as two relations. Read lock.
+    pub fn contested_facts(
+        &self,
+        org_id: &str,
+        addon_id: &str,
+        collection: &str,
+        by_target_type: bool,
+    ) -> Result<Vec<StatedFact>> {
+        if !self.collection_exists(org_id, addon_id, collection)? {
+            return Ok(Vec::new());
+        }
+        self.with_read(org_id, addon_id, collection, |b| {
+            let rows = b.run_query(&format!(
+                "fact[src, rel, dst, props, provenance, kind, dp] := \
+                 *edges{{src, rel, dst, props, provenance, alive}}, alive == true, \
+                 rel != '{MENTION_REL}', props != '{PENDING_PROPS}', \
+                 *nodes{{id: dst, label: dl, props: dp}}, kind = {kind}\n\
+                 tails[src, kind, count_unique(dst)] := fact[src, _, dst, _, _, kind, _]\n\
+                 ?[src, rel, dst, props, provenance, sp, dp, kind] := tails[src, kind, n], n > 1, \
+                 fact[src, rel, dst, props, provenance, kind, dp], *nodes{{id: src, props: sp}}\n\
+                 :order src, kind, rel, dst",
+                kind = if by_target_type { "lowercase(dl)" } else { "rel" },
+            ))?;
+            Ok(rows.rows.iter().map(|row| stated_fact(row)).collect())
+        })
+    }
+
+    /// Every fact in use, with the names of its entities. Read lock.
+    pub fn facts_in_use(
+        &self,
+        org_id: &str,
+        addon_id: &str,
+        collection: &str,
+    ) -> Result<Vec<StatedFact>> {
+        if !self.collection_exists(org_id, addon_id, collection)? {
+            return Ok(Vec::new());
+        }
+        self.with_read(org_id, addon_id, collection, |b| {
+            let rows = b.run_query(&format!(
+                "?[src, rel, dst, props, provenance, sp, dp, kind] := \
+                 *edges{{src, rel, dst, props, provenance, alive}}, alive == true, \
+                 rel != '{MENTION_REL}', props != '{PENDING_PROPS}', \
+                 *nodes{{id: src, props: sp}}, *nodes{{id: dst, props: dp}}, kind = ''\n\
+                 :order src, rel, dst"
+            ))?;
+            Ok(rows.rows.iter().map(|row| stated_fact(row)).collect())
+        })
+    }
+
+    /// Whether `src —rel→ dst` is a fact in use. Read lock.
+    pub fn fact_in_use(
+        &self,
+        org_id: &str,
+        addon_id: &str,
+        collection: &str,
+        src: &str,
+        rel: &str,
+        dst: &str,
+    ) -> Result<bool> {
+        if !self.collection_exists(org_id, addon_id, collection)? {
+            return Ok(false);
+        }
+        self.with_read(org_id, addon_id, collection, |b| {
+            let mut params = std::collections::BTreeMap::new();
+            for (key, value) in [("src", src), ("rel", rel), ("dst", dst)] {
+                params.insert(key.to_string(), cozo::DataValue::from(value));
+            }
+            let rows = b.run_query_params(
+                &format!(
+                    "?[src] := *edges{{src, rel, dst, props, alive}}, src == $src, rel == $rel, \
+                     dst == $dst, alive == true, rel != '{MENTION_REL}', \
+                     props != '{PENDING_PROPS}'"
+                ),
+                params,
+            )?;
+            Ok(!rows.rows.is_empty())
+        })
+    }
+
+    /// Replaces the props of one fact, leaving everything else about it as it
+    /// is. Write lock.
+    pub fn set_fact_props(
+        &self,
+        org_id: &str,
+        addon_id: &str,
+        collection: &str,
+        src: &str,
+        rel: &str,
+        dst: &str,
+        props_json: &str,
+    ) -> Result<()> {
+        self.with_write(org_id, addon_id, collection, None, |b| {
+            b.set_edge_props(src, rel, dst, props_json)
+        })
+    }
+
+    /// Fragments that name `entity`, as `(fragment id, stored props JSON)`, at
+    /// most `limit`. Read lock.
+    pub fn mention_passages(
+        &self,
+        org_id: &str,
+        addon_id: &str,
+        collection: &str,
+        entity: &str,
+        limit: u32,
+    ) -> Result<Vec<(String, String)>> {
+        self.with_read(org_id, addon_id, collection, |b| {
+            let mut params = std::collections::BTreeMap::new();
+            params.insert("entity".to_string(), cozo::DataValue::from(entity));
+            let rows = b.run_query_params(
+                &format!(
+                    "?[id, props] := *edges{{src: id, rel, dst, alive}}, dst == $entity, \
+                     rel == '{MENTION_REL}', alive == true, \
+                     *nodes{{id, label, props}}, label == '{PASSAGE_LABEL}'\n\
+                     :order id :limit {limit}"
+                ),
+                params,
+            )?;
+            Ok(rows
+                .rows
+                .iter()
+                .filter_map(|row| {
+                    Some((
+                        row.first()?.get_str()?.to_string(),
+                        row.get(1)?.get_str()?.to_string(),
+                    ))
+                })
+                .collect())
+        })
+    }
+
+    /// Ids of every entity of the collection, whether or not a fact in use
+    /// involves it: an entity that is only mentioned is still one a question
+    /// can name. Read lock.
+    pub fn entity_ids(&self, org_id: &str, addon_id: &str, collection: &str) -> Result<Vec<String>> {
+        self.with_read(org_id, addon_id, collection, |b| {
+            let rows = b.run_query(&format!(
+                "?[id] := *nodes{{id, label}}, label != '{TOMBSTONE_LABEL}', \
+                 label != '{PASSAGE_LABEL}'"
+            ))?;
+            Ok(rows
+                .rows
+                .iter()
+                .filter_map(|row| Some(row.first()?.get_str()?.to_string()))
+                .collect())
+        })
     }
 
     /// CSR export of the collection (for PPR in Rust). Opens the collection when

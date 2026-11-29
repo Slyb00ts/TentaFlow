@@ -100,7 +100,16 @@ impl NodeAdapter for ChunkNodeAdapter {
         let size = Self::pick_size(node)?;
         let overlap = Self::pick_overlap(node, size)?;
 
-        let chunks = split_into_chunks(&text, size, overlap);
+        let place_in_document = node
+            .config
+            .get("context")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let chunks = if place_in_document {
+            crate::services::document::outline::split(&text, size, overlap)
+        } else {
+            split_into_chunks(&text, size, overlap)
+        };
         if chunks.is_empty() {
             return Err(anyhow!("chunk: chunking nie wyprodukował żadnego chunka"));
         }

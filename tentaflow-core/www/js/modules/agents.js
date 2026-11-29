@@ -779,6 +779,7 @@ async function openDetail(agentId, tab = 'config') {
     system_prompt: agent.system_prompt || '',
     model: agent.model || '',
     temperature: params.temperature ?? '',
+    max_tokens: params.max_tokens ?? '',
     reasoning_effort: params.reasoning_effort ?? '',
     max_iterations: agent.max_iterations ?? 25,
     timeout_secs: agent.timeout_secs ?? 600,
@@ -1114,6 +1115,8 @@ async function saveDetailDraft() {
   const params = { ...d.sourceParams };
   if (c.temperature === '' || c.temperature == null) delete params.temperature;
   else params.temperature = Number(c.temperature);
+  if (c.max_tokens === '' || c.max_tokens == null) delete params.max_tokens;
+  else params.max_tokens = Number(c.max_tokens);
   if (!c.reasoning_effort) delete params.reasoning_effort;
   else params.reasoning_effort = c.reasoning_effort;
 
@@ -1179,6 +1182,10 @@ function validateDraft() {
   const temp = Number(c.temperature);
   if (c.temperature !== '' && c.temperature != null && (!Number.isFinite(temp) || temp < 0 || temp > 2)) {
     return t('err_temperature');
+  }
+  const maxTokens = Number(c.max_tokens);
+  if (c.max_tokens !== '' && c.max_tokens != null && (!Number.isInteger(maxTokens) || maxTokens < 1)) {
+    return t('err_max_tokens');
   }
   return null;
 }
@@ -1274,33 +1281,44 @@ async function loadAgentAccountOptions() {
   }
 }
 
-// Fills the reasoning-effort list from the catalog for the CURRENTLY selected
-// model. Three states, deliberately distinct:
-//   - the model declares levels    -> show exactly those,
-//   - the model declares an empty list -> hide the field, since the backend
-//     would reject any value,
-//   - the catalog does not know the model (`null`) -> keep the stored choice and
-//     show the field: a missing entry is ignorance, not absence.
-async function refreshReasoningOptionsFor(select, fieldHost) {
-  if (!select || !fieldHost) return;
+// Fills the reasoning-effort list for the model the agent will run on:
+//   - the agent names a model that declares levels -> exactly those,
+//   - it names one that declares none -> hide the field, no value would apply,
+//   - the catalog does not know the model -> keep the stored choice visible:
+//     a missing entry is ignorance, not absence,
+//   - the agent names NO model (it takes the flow's or the project's) -> every
+//     level the catalog knows; a model without that switch ignores the level.
+async function fillReasoningOptions(select, field, hint, model) {
+  if (!select || !field) return;
   await ModelModalities.load();
-  const levels = ModelModalities.reasoningLevels(select.dataset.cfgModelValue || '');
-  const current = select.value || '';
-  if (Array.isArray(levels) && levels.length === 0) {
-    fieldHost.hidden = true;
-    select.value = '';
-    return;
-  }
-  const options = Array.isArray(levels) && levels.length ? levels : (current ? [current] : []);
+  const inherited = !String(model || '').trim();
+  const levels = inherited
+    ? ModelModalities.allReasoningLevels()
+    : ModelModalities.reasoningLevels(model);
+  const current = (select.value || select.getAttribute('value') || '').trim();
+  const options = Array.isArray(levels) && levels.length
+    ? levels.concat(inherited && current && !levels.includes(current) ? [current] : [])
+    : (levels === null && current ? [current] : []);
   if (!options.length) {
-    fieldHost.hidden = true;
+    field.hidden = true;
     select.value = '';
     return;
   }
-  fieldHost.hidden = false;
+  field.hidden = false;
+  if (hint) hint.textContent = t(inherited ? 'hint_reasoning_effort_inherited' : 'hint_reasoning_effort');
+  // The empty option means "leave the model's own setting alone", not "level zero".
   select.innerHTML = `<option value="">${escapeHtml(t('reasoning_effort_default'))}</option>`
     + options.map((lvl) => `<option value="${escapeAttr(lvl)}">${escapeHtml(lvl)}</option>`).join('');
   select.value = options.includes(current) ? current : '';
+}
+
+function refreshDetailReasoning(body) {
+  return fillReasoningOptions(
+    body.querySelector('[data-cfg="reasoning_effort"]'),
+    body.querySelector('[data-reasoning-field]'),
+    body.querySelector('[data-reasoning-field] .agents-field-hint'),
+    body.querySelector('[data-cfg="model"]')?.value || '',
+  );
 }
 
 function sectionCard(icon, titleKey, inner) {
@@ -1477,8 +1495,15 @@ function renderConfigTab(body) {
               value="${escapeAttr(c.temperature ?? '')}"></tf-input>
             <div class="agents-field-hint">${escapeHtml(t('hint_temperature'))}</div>
           </div>
+          <div>
+            <tf-input data-cfg="max_tokens" type="number" min="1" step="1"
+              label="${escapeAttr(t('label_max_tokens'))}"
+              value="${escapeAttr(c.max_tokens ?? '')}"></tf-input>
+            <div class="agents-field-hint">${escapeHtml(t('hint_max_tokens'))}</div>
+          </div>
           <div data-reasoning-field hidden>
-            <tf-select data-cfg="reasoning_effort" label="${escapeAttr(t('label_reasoning_effort'))}"></tf-select>
+            <tf-select data-cfg="reasoning_effort" label="${escapeAttr(t('label_reasoning_effort'))}"
+              value="${escapeAttr(c.reasoning_effort ?? '')}"></tf-select>
             <div class="agents-field-hint">${escapeHtml(t('hint_reasoning_effort'))}</div>
           </div>
         </div>
@@ -1532,10 +1557,7 @@ function renderConfigTab(body) {
   updateSaveBar();
   wireConfigInputs(body);
   updatePromptCount();
-  refreshReasoningOptionsFor(
-    body.querySelector('[data-cfg="reasoning_effort"]'),
-    body.querySelector('[data-reasoning-field]'),
-  );
+  refreshDetailReasoning(body);
 }
 
 // The runtime switch, the application picker and the account cards. Every
@@ -1611,16 +1633,7 @@ function wireConfigInputs(body) {
     }
   });
 
-  const modelSelect = body.querySelector('[data-cfg="model"]');
-  modelSelect?.addEventListener('change', () => {
-    const reasoning = body.querySelector('[data-cfg="reasoning_effort"]');
-    if (reasoning) reasoning.dataset.cfgModelValue = modelSelect.value || '';
-    refreshReasoningOptionsFor(reasoning, body.querySelector('[data-reasoning-field]'));
-  });
-  if (modelSelect) {
-    const reasoning = body.querySelector('[data-cfg="reasoning_effort"]');
-    if (reasoning) reasoning.dataset.cfgModelValue = modelSelect.value || '';
-  }
+  body.querySelector('[data-cfg="model"]')?.addEventListener('change', () => refreshDetailReasoning(body));
 
   wireRuntimeInputs(body);
 
@@ -3289,6 +3302,12 @@ function wizardBodyHtml(agent, mode, models) {
             value="${escapeAttr(agent?.params?.temperature ?? '')}"></tf-input>
           <div class="agents-field-hint">${escapeHtml(t('hint_temperature'))}</div>
         </div>
+        <div class="agents-field">
+          <tf-input id="agent-wz-max-tokens" type="number" min="1" step="1"
+            label="${escapeAttr(t('label_max_tokens'))}"
+            value="${escapeAttr(agent?.params?.max_tokens ?? '')}"></tf-input>
+          <div class="agents-field-hint">${escapeHtml(t('hint_max_tokens'))}</div>
+        </div>
       </div>
 
       <div class="agents-field">
@@ -3392,36 +3411,14 @@ function wireWizard() {
   renderWizardSkills();
 }
 
-async function refreshReasoningOptions(wz) {
+function refreshReasoningOptions(wz) {
   const field = wz.body.querySelector('#agent-wz-reasoning-field');
-  const select = wz.body.querySelector('#agent-wz-reasoning');
-  if (!field || !select) return;
-
-  await ModelModalities.load();
-  const model = (wz.body.querySelector('#agent-wz-model')?.value || '').trim();
-  const levels = ModelModalities.reasoningLevels(model);
-  const current = (select.value || '').trim();
-
-  if (Array.isArray(levels) && levels.length === 0) {
-    field.hidden = true;
-    select.value = '';
-    return;
-  }
-
-  const options = Array.isArray(levels) && levels.length
-    ? levels
-    : (current ? [current] : []);
-  if (!options.length) {
-    field.hidden = true;
-    select.value = '';
-    return;
-  }
-
-  field.hidden = false;
-  // The empty option means "leave the model's own setting alone", not "level zero".
-  select.innerHTML = `<option value="">${escapeHtml(t('reasoning_effort_default'))}</option>`
-    + options.map((lvl) => `<option value="${escapeAttr(lvl)}">${escapeHtml(lvl)}</option>`).join('');
-  select.value = options.includes(current) ? current : '';
+  return fillReasoningOptions(
+    wz.body.querySelector('#agent-wz-reasoning'),
+    field,
+    field?.querySelector('.agents-field-hint'),
+    wz.body.querySelector('#agent-wz-model')?.value || '',
+  );
 }
 
 function setWizardStep(step) {
@@ -3516,6 +3513,9 @@ function buildAgentParams(source, field) {
   const tempRaw = field('#agent-wz-temperature')?.value;
   if (tempRaw === '' || tempRaw == null) delete params.temperature;
   else params.temperature = Number(tempRaw);
+  const maxTokensRaw = field('#agent-wz-max-tokens')?.value;
+  if (maxTokensRaw === '' || maxTokensRaw == null) delete params.max_tokens;
+  else params.max_tokens = Number(maxTokensRaw);
   const reasoning = (field('#agent-wz-reasoning')?.value || '').trim();
   if (!reasoning) delete params.reasoning_effort;
   else params.reasoning_effort = reasoning;

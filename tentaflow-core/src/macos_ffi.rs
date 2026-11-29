@@ -63,6 +63,26 @@ pub fn locate_mlx_bridge_dylib() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
+/// Whether the installed copy already holds the kernels of `src`. An existing
+/// file is not proof: Cmlx reads this copy before the bundle, so one left by an
+/// older MLX pin hides every kernel the newer library added (a model whose
+/// attention head is 512 wide then aborts the process on a missing function).
+fn metallib_is_current(src: &Path, target: &Path) -> bool {
+    match (std::fs::read(src), std::fs::read(target)) {
+        (Ok(fresh), Ok(installed)) => fresh == installed,
+        _ => false,
+    }
+}
+
+/// Installs `src` as `target` by rename. Copying over the file in place would
+/// rewrite bytes an already loaded MLX may have mapped; a rename leaves that
+/// mapping on the old inode.
+fn replace_metallib(src: &Path, target: &Path) -> std::io::Result<()> {
+    let staged = target.with_extension("metallib.new");
+    std::fs::copy(src, &staged)?;
+    std::fs::rename(&staged, target)
+}
+
 /// Wariant dla KokoroBridge — zrodlo metallibu w `KokoroBridge/.build/...`.
 /// Kopiuje `default.metallib` jako `{dylib_dir}/mlx.metallib` (Cmlx fallback path 1).
 pub fn ensure_kokoro_metallib_next_to(dylib: &Path) {
@@ -71,9 +91,6 @@ pub fn ensure_kokoro_metallib_next_to(dylib: &Path) {
         None => return,
     };
     let target = dir.join("mlx.metallib");
-    if target.exists() {
-        return;
-    }
     let bundle_subpath = "mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib";
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = manifest
@@ -98,7 +115,10 @@ pub fn ensure_kokoro_metallib_next_to(dylib: &Path) {
     ];
     for src in &candidates {
         if src.exists() {
-            if let Err(e) = std::fs::copy(src, &target) {
+            if metallib_is_current(src, &target) {
+                return;
+            }
+            if let Err(e) = replace_metallib(src, &target) {
                 tracing::warn!(
                     "[macos_ffi-kokoro] copy {} -> {}: {}",
                     src.display(),
@@ -118,8 +138,7 @@ pub fn ensure_kokoro_metallib_next_to(dylib: &Path) {
 }
 
 /// Cmlx (Metal kernels mlx-swift) szuka metallibu w 3 miejscach. Kopiujemy
-/// `default.metallib` jako `{dylib_dir}/mlx.metallib`. Idempotentne — short
-/// circuit jak target juz istnieje. Zrodlo to skompilowany SwiftPM bundle
+/// `default.metallib` jako `{dylib_dir}/mlx.metallib`, gdy tresc sie rozni. Zrodlo to skompilowany SwiftPM bundle
 /// z `.build/release/` lub Xcode `build/Release/`.
 pub fn ensure_mlx_metallib_next_to(dylib: &Path) {
     let dir = match dylib.parent() {
@@ -127,9 +146,6 @@ pub fn ensure_mlx_metallib_next_to(dylib: &Path) {
         None => return,
     };
     let target = dir.join("mlx.metallib");
-    if target.exists() {
-        return;
-    }
     let bundle_subpath = "mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib";
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = manifest
@@ -153,7 +169,10 @@ pub fn ensure_mlx_metallib_next_to(dylib: &Path) {
     ];
     for src in &candidates {
         if src.exists() {
-            if let Err(e) = std::fs::copy(src, &target) {
+            if metallib_is_current(src, &target) {
+                return;
+            }
+            if let Err(e) = replace_metallib(src, &target) {
                 tracing::warn!(
                     "[macos_ffi] copy {} -> {}: {}",
                     src.display(),

@@ -16,9 +16,20 @@ import Tokenizers
 class MLXSwiftEngine: @unchecked Sendable {
     static let shared = MLXSwiftEngine()
 
-    private var modelContainer: ModelContainer?
-    private var modelPath: String?
-    private let queue = DispatchQueue(label: "ai.tentaflow.mlx", qos: .userInitiated)
+    /// One resident LLM. `weightBytes` is what loading it added to MLX's
+    /// active memory, so a generation can tell its own model from the others.
+    private struct LoadedLLM {
+        let container: ModelContainer
+        let weightBytes: Int
+    }
+
+    /// Resident LLMs keyed by model directory. Guarded by `stateLock`: loads,
+    /// unloads and generations arrive on different Rust threads.
+    private var llmModels: [String: LoadedLLM] = [:]
+    private let stateLock = NSLock()
+    /// One generation at a time across all models: MLX's memory limit is
+    /// process-global, and the per-generation guard measures global memory.
+    private let generationLock = NSLock()
 
     private init() {
         // Ustaw limit cache GPU — maly limit na iOS zeby nie wyczerpac pamieci
@@ -55,13 +66,14 @@ class MLXSwiftEngine: @unchecked Sendable {
         // Zaladuj model synchronicznie (blokuje watek)
         let semaphore = DispatchSemaphore(value: 0)
         var success = false
+        let activeBefore = MLX.GPU.snapshot().activeMemory
 
         Task {
             do {
                 let config = ModelConfiguration(directory: url)
                 // 3.x odpial tokenizer/downloader: makra MLXHuggingFace wstrzykuja
                 // HubApi (HuggingFace) i loader tokenizera (Tokenizers).
-                self.modelContainer = try await LLMModelFactory.shared.loadContainer(
+                let container = try await LLMModelFactory.shared.loadContainer(
                     from: #hubDownloader(),
                     using: #huggingFaceTokenizerLoader(),
                     configuration: config
@@ -70,9 +82,13 @@ class MLXSwiftEngine: @unchecked Sendable {
                         print("[MLXSwift] Ladowanie: \(Int(progress.fractionCompleted * 100))%")
                     }
                 }
-                self.modelPath = path
+                let weightBytes = max(0, MLX.GPU.snapshot().activeMemory - activeBefore)
+                self.stateLock.lock()
+                self.llmModels[path] = LoadedLLM(container: container, weightBytes: weightBytes)
+                let resident = self.llmModels.count
+                self.stateLock.unlock()
                 success = true
-                print("[MLXSwift] Model zaladowany pomyslnie")
+                print("[MLXSwift] Model zaladowany pomyslnie (\(weightBytes / (1024 * 1024)) MB, rezydentnych LLM: \(resident))")
             } catch {
                 print("[MLXSwift] Blad ladowania: \(error)")
                 success = false
@@ -84,11 +100,12 @@ class MLXSwiftEngine: @unchecked Sendable {
         return success
     }
 
-    /// Wyladowuje model z pamieci
-    func unloadModel() {
-        print("[MLXSwift] Wyladowywanie modelu")
-        modelContainer = nil
-        modelPath = nil
+    /// Releases the model loaded from `path`; other resident models stay.
+    func unloadModel(path: String) {
+        print("[MLXSwift] Wyladowywanie modelu: \(path)")
+        stateLock.lock()
+        llmModels.removeValue(forKey: path)
+        stateLock.unlock()
         // Zwolnij globalny MLX GPU cache (zwolnione bufory trzymane do reuse).
         // Bez tego wymiana modeli (residency eviction) zostawia bufory w cache —
         // przy wielokrotnych przeladowaniach pamiec rosnie az do jetsam.
@@ -99,10 +116,12 @@ class MLXSwiftEngine: @unchecked Sendable {
     /// -1=blad generyczny, -10=brak pamieci/przekroczony kontekst (guard
     /// przerwal przed OOM). maxContextTokens=0 / memoryBudgetMB=0 wylaczaja limity.
     func generate(
+        modelPath: String,
         prompt: String,
         maxTokens: Int,
         temperature: Float,
         topP: Float,
+        repeatPenalty: Float,
         maxContextTokens: Int,
         memoryBudgetMB: Int,
         // (text, isFinal, promptTokens, completionTokens, prefillTps, decodeTps).
@@ -112,8 +131,19 @@ class MLXSwiftEngine: @unchecked Sendable {
         // identyczny z macOS MLXBridge — Rust ma jeden typ callbacku dla obu.
         tokenCallback: @escaping (String, Bool, Int, Int, Double, Double) -> Void
     ) -> Int32 {
-        guard let container = modelContainer else {
-            print("[MLXSwift] Brak zaladowanego modelu")
+        // Queue behind a running generation BEFORE resolving the model, so
+        // the foreign-memory figure below describes this generation's turn.
+        generationLock.lock()
+        defer { generationLock.unlock() }
+
+        stateLock.lock()
+        let loaded = llmModels[modelPath]
+        let foreignBytes = llmModels
+            .filter { $0.key != modelPath }
+            .reduce(0) { $0 + $1.value.weightBytes }
+        stateLock.unlock()
+        guard let container = loaded?.container else {
+            print("[MLXSwift] Model nie jest zaladowany: \(modelPath)")
             return -1
         }
 
@@ -122,7 +152,9 @@ class MLXSwiftEngine: @unchecked Sendable {
 
         // Twardy limit pamieci (relaxed:false -> blad zamiast OOM). Na iOS budzet
         // jest znacznie mniejszy niz na Macu.
-        let budgetBytes = memoryBudgetMB > 0 ? memoryBudgetMB * 1024 * 1024 : 0
+        // The budget belongs to THIS model, while MLX's limit and snapshot are
+        // process-global, so the weights of the other resident LLMs are added.
+        let budgetBytes = memoryBudgetMB > 0 ? memoryBudgetMB * 1024 * 1024 + foreignBytes : 0
         if budgetBytes > 0 {
             MLX.GPU.set(memoryLimit: budgetBytes, relaxed: false)
         }
@@ -130,7 +162,12 @@ class MLXSwiftEngine: @unchecked Sendable {
         let semaphore = DispatchSemaphore(value: 0)
         var resultCode: Int32 = -1
 
-        let parameters = GenerateParameters(temperature: temperature, topP: topP)
+        let parameters = GenerateParameters(
+            temperature: temperature,
+            topP: topP,
+            repetitionPenalty: repeatPenalty > 0 && repeatPenalty != 1 ? repeatPenalty : nil,
+            repetitionContextSize: 20
+        )
 
         Task {
             do {
@@ -144,7 +181,7 @@ class MLXSwiftEngine: @unchecked Sendable {
                     let inputTokens = MLXArray(tokenIds)
                     let input = LMInput(tokens: inputTokens)
 
-                    let stopStrings = ["<|im_end|>", "<|endoftext|>", "</s>"]
+                    let stopStrings = ["<|im_end|>", "<|endoftext|>", "</s>", "<turn|>"]
 
                     // Flaga OOM w scope `perform` (jak `lastOutput`).
                     var lastOutput = ""
@@ -190,7 +227,7 @@ class MLXSwiftEngine: @unchecked Sendable {
 
                 tokenCallback("", true, counts.0, counts.1, counts.2, counts.3)
                 resultCode = 0
-                print("[MLXSwift] Generowanie zakonczone (kod \(resultCode))")
+                print("[MLXSwift] Generowanie zakonczone: \(URL(filePath: modelPath).lastPathComponent) prompt=\(counts.0) tok, prefill=\(Int(counts.2)) tok/s, wygenerowano=\(counts.1) tok, decode=\(Int(counts.3)) tok/s")
             } catch {
                 print("[MLXSwift] Blad generowania: \(error)")
                 tokenCallback("", true, 0, 0, 0, 0)
@@ -207,9 +244,12 @@ class MLXSwiftEngine: @unchecked Sendable {
         return resultCode
     }
 
-    /// Zwraca JSON z info o modelu
-    func modelInfo() -> String? {
-        guard modelContainer != nil, let path = modelPath else { return nil }
+    /// Zwraca JSON z info o modelu zaladowanym z `path`
+    func modelInfo(path: String) -> String? {
+        stateLock.lock()
+        let isLoaded = llmModels[path] != nil
+        stateLock.unlock()
+        guard isLoaded else { return nil }
 
         let name = URL(filePath: path).lastPathComponent
         let info: [String: Any] = [
@@ -241,10 +281,11 @@ private func swiftLoadModel(modelPath: UnsafePointer<CChar>?, context: UnsafeMut
 }
 
 /// C callback: wyladuj model
-private func swiftUnloadModel(context: UnsafeMutableRawPointer?) {
-    guard let ctx = context else { return }
+private func swiftUnloadModel(modelPath: UnsafePointer<CChar>?, context: UnsafeMutableRawPointer?) {
+    guard let path = modelPath.flatMap({ String(cString: $0) }),
+          let ctx = context else { return }
     let engine = Unmanaged<MLXSwiftEngine>.fromOpaque(ctx).takeUnretainedValue()
-    engine.unloadModel()
+    engine.unloadModel(path: path)
 }
 
 /// Sygnalizuje prompt przekraczajacy limit kontekstu -> kod -10.
@@ -252,27 +293,32 @@ private struct MLXContextBudgetExceeded: Error {}
 
 /// C callback: generuj tekst
 private func swiftGenerate(
+    modelPath: UnsafePointer<CChar>?,
     prompt: UnsafePointer<CChar>?,
     maxTokens: Int32,
     temperature: Float,
     topP: Float,
+    repeatPenalty: Float,
     maxContextTokens: Int32,
     memoryBudgetMB: Int32,
     tokenCallback: (@convention(c) (UnsafePointer<CChar>?, Bool, UInt32, UInt32, Float, Float, UnsafeMutableRawPointer?) -> Void)?,
     callbackContext: UnsafeMutableRawPointer?,
     context: UnsafeMutableRawPointer?
 ) -> Int32 {
-    guard let promptStr = prompt.flatMap({ String(cString: $0) }),
+    guard let path = modelPath.flatMap({ String(cString: $0) }),
+          let promptStr = prompt.flatMap({ String(cString: $0) }),
           let ctx = context,
           let tokenCb = tokenCallback else { return -1 }
 
     let engine = Unmanaged<MLXSwiftEngine>.fromOpaque(ctx).takeUnretainedValue()
 
     return engine.generate(
+        modelPath: path,
         prompt: promptStr,
         maxTokens: Int(maxTokens),
         temperature: temperature,
         topP: topP,
+        repeatPenalty: repeatPenalty,
         maxContextTokens: Int(maxContextTokens),
         memoryBudgetMB: Int(memoryBudgetMB)
     ) { text, isFinal, promptTokens, completionTokens, prefillTps, decodeTps in
@@ -284,11 +330,12 @@ private func swiftGenerate(
 }
 
 /// C callback: info o modelu
-private func swiftModelInfo(context: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>? {
-    guard let ctx = context else { return nil }
+private func swiftModelInfo(modelPath: UnsafePointer<CChar>?, context: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>? {
+    guard let path = modelPath.flatMap({ String(cString: $0) }),
+          let ctx = context else { return nil }
     let engine = Unmanaged<MLXSwiftEngine>.fromOpaque(ctx).takeUnretainedValue()
 
-    guard let json = engine.modelInfo() else { return nil }
+    guard let json = engine.modelInfo(path: path) else { return nil }
 
     // Alokuj C string — Rust musi go zwolnic przez free()
     return strdup(json)

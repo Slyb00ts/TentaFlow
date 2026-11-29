@@ -55,14 +55,7 @@ fn copy_zvec_dylib() {
     }
     println!("cargo:rerun-if-changed={}", src.display());
 
-    let out_dir = match std::env::var("OUT_DIR") {
-        Ok(v) => PathBuf::from(v),
-        Err(_) => return,
-    };
-    let Some(target_dir) = out_dir.ancestors().nth(3) else {
-        return;
-    };
-    let dst = target_dir.join(libname);
+    let dst = cargo_target_dir().join(libname);
     let _ = std::fs::remove_file(&dst);
     if let Err(e) = std::fs::copy(&src, &dst) {
         println!(
@@ -850,14 +843,18 @@ fn build_coding_agent_bridge() {
     );
 }
 
-// `OUT_DIR` to `target/<profile>/build/<crate>-<hash>/out`. Czwarty przodek to
-// `target/<profile>/`, gdzie laduje binarka glowna.
+// The profile directory (`target/<profile>/`, where the main binary lands) is the
+// parent of the `build` directory above OUT_DIR. Counting ancestors breaks with
+// the toolchain: Cargo moved OUT_DIR from `build/<crate>-<hash>/out` to
+// `build/<crate>/<hash>/out`, and a fixed depth then resolves to `build/` itself,
+// leaving a stale library next to the binary.
 fn cargo_target_dir() -> PathBuf {
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     out_dir
         .ancestors()
-        .nth(3)
-        .expect("OUT_DIR struktura niespodziewana")
+        .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+        .and_then(|build| build.parent())
+        .expect("OUT_DIR has no `build` ancestor")
         .to_path_buf()
 }
 

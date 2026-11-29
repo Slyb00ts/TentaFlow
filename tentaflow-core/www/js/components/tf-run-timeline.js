@@ -15,8 +15,11 @@
 //
 // Properties
 //   .records = [{
-//       id, seq, start, duration, lane, kind, origin, actor, actorKind,
-//       name, detail, turn, ttft, error }]
+//       id, run, seq, start, duration, lane, kind, origin, actor, actorKind,
+//       name, detail, turn, ttft, error, row }]
+//     run      — the run the record belongs to; a turn boundary is per run
+//     row      — sub-row of the messages lane for steps that overlap in time
+//                (a block and the steps inside it, parallel branches)
 //     start    — ms on the run clock (0 = run start)
 //     duration — ms, or null/undefined for a record still IN FLIGHT. An
 //                in-flight record is drawn as a start marker, never as a bar:
@@ -80,7 +83,13 @@ const TICK_STEPS_MS = [
   1, 2, 5, 10, 25, 50, 100, 250, 500,
   1000, 2000, 5000, 10000, 15000, 30000,
   60000, 120000, 300000, 600000, 1800000, 3600000,
+  7200000, 21600000, 43200000, 86400000, 172800000, 604800000, 2592000000,
 ];
+const DAY_MS = 86400000;
+// Steps that overlap in time stack this far apart inside the messages lane.
+const STEP_ROW_H = 8;
+const STEP_ROWS = 3;
+const STEP_H = 7;
 
 function ti(key, vars, fallback) {
   const v = I18n.t(`run_timeline.${key}`, vars || null);
@@ -535,7 +544,12 @@ export class TfRunTimeline extends HTMLElement {
   _bandTop(r) {
     const li = laneIndex(r.lane);
     if (li === 2) return LANE_TOP[2] + ((Number(r.seq) || 0) % 2) * TOOL_STAGGER;
+    if (li === 1) return LANE_TOP[1] + ((Number(r.row) || 0) % STEP_ROWS) * STEP_ROW_H;
     return LANE_TOP[li];
+  }
+
+  _bandHeight(r) {
+    return laneIndex(r.lane) === 1 ? STEP_H : BAND_H;
   }
 
   // ---------------------------------------------------------------------------
@@ -556,10 +570,23 @@ export class TfRunTimeline extends HTMLElement {
   }
 
   // With no epoch there is no wall clock to show, so the label stays elapsed
-  // time rather than inventing a date.
-  _fmtStamp(ms) {
+  // time rather than inventing a date. `resolution` is the distance between
+  // two labels that must read differently: below a second the stamp carries
+  // milliseconds, from a minute up it drops the seconds, and once the data
+  // spans more than a day it names the day.
+  _fmtStamp(ms, resolution = 1000) {
     if (!this._epoch) return this._fmtDuration(Math.max(0, ms));
-    return new Date(this._epoch + ms).toLocaleTimeString(this._lang(), { hour12: false });
+    const ext = this.extent;
+    const dated = resolution >= DAY_MS || ext.t1 - ext.t0 >= DAY_MS;
+    const opts = { hour12: false };
+    if (dated) { opts.day = '2-digit'; opts.month = '2-digit'; }
+    if (resolution < DAY_MS) {
+      opts.hour = '2-digit';
+      opts.minute = '2-digit';
+      if (resolution < 60000) opts.second = '2-digit';
+      if (resolution < 1000) opts.fractionalSecondDigits = 3;
+    }
+    return new Date(this._epoch + ms).toLocaleString(this._lang(), opts);
   }
 
   // ---------------------------------------------------------------------------
@@ -649,8 +676,10 @@ export class TfRunTimeline extends HTMLElement {
     ctx.textBaseline = 'top';
     for (const r of list) {
       const turn = r.turn;
-      if (turn == null || seen.has(turn)) continue;
-      seen.add(turn);
+      // Turn 2 of one run is not turn 2 of another.
+      const key = `${r.run ?? ''}|${turn}`;
+      if (turn == null || seen.has(key)) continue;
+      seen.add(key);
       const p = this._place(r, order, list.length, width);
       if (p.x < -0.05 * width || p.x > 1.05 * width) continue;
       const x = Math.round(p.x) + 0.5;
@@ -678,6 +707,7 @@ export class TfRunTimeline extends HTMLElement {
     for (const [i, r] of list.entries()) {
       const p = this._place(r, order, list.length, width);
       const top = this._bandTop(r);
+      const h = this._bandHeight(r);
       if (p.x > width + 20 || p.x + p.w < -20) continue;
       const key = hit ? this._indexColor(i) : null;
 
@@ -689,7 +719,7 @@ export class TfRunTimeline extends HTMLElement {
       const w = Math.max(1, p.w);
       if (hit) {
         ctx.fillStyle = key;
-        ctx.fillRect(p.x, top, Math.max(3, w), BAND_H);
+        ctx.fillRect(p.x, top, Math.max(3, w), h);
         continue;
       }
 
@@ -697,11 +727,11 @@ export class TfRunTimeline extends HTMLElement {
       const hasSplit = laneIndex(r.lane) === 0 && Number.isFinite(ttft) && ttft > 0 && !r.error;
       ctx.save();
       ctx.beginPath();
-      this._roundRect(ctx, p.x, top, w, BAND_H, 3);
+      this._roundRect(ctx, p.x, top, w, h, Math.min(3, h / 2));
       ctx.clip();
       if (r.error) {
         ctx.fillStyle = c.error;
-        ctx.fillRect(p.x, top, w, BAND_H);
+        ctx.fillRect(p.x, top, w, h);
       } else if (hasSplit) {
         // The model band is cut in two: waiting for the first token and
         // decoding. "the model thought for 8 s" does not say which it did.
@@ -712,21 +742,21 @@ export class TfRunTimeline extends HTMLElement {
         ctx.fillRect(p.x + waitW, top, w - waitW, BAND_H);
       } else {
         ctx.fillStyle = laneIndex(r.lane) === 2 ? c.tool : c.decode;
-        ctx.fillRect(p.x, top, w, BAND_H);
+        ctx.fillRect(p.x, top, w, h);
       }
       ctx.restore();
 
       ctx.strokeStyle = 'rgba(0,0,0,0.35)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      this._roundRect(ctx, p.x + 0.5, top + 0.5, Math.max(1, w - 1), BAND_H - 1, 3);
+      this._roundRect(ctx, p.x + 0.5, top + 0.5, Math.max(1, w - 1), h - 1, Math.min(3, h / 2));
       ctx.stroke();
 
       if (r.id === this._hot || r.id === this._selected) {
         ctx.strokeStyle = r.id === this._selected ? c.selected : c.hot;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        this._roundRect(ctx, p.x - 1.5, top - 1.5, w + 3, BAND_H + 3, 4);
+        this._roundRect(ctx, p.x - 1.5, top - 1.5, w + 3, h + 3, 4);
         ctx.stroke();
       }
     }
@@ -778,7 +808,12 @@ export class TfRunTimeline extends HTMLElement {
     const raw = span / target;
     let step = TICK_STEPS_MS[TICK_STEPS_MS.length - 1];
     for (const s of TICK_STEPS_MS) { if (s >= raw) { step = s; break; } }
-    const first = Math.ceil(t0 / step) * step;
+    // Ticks sit on round wall-clock instants (local time), not on multiples of
+    // the step counted from the first loaded event.
+    const wall = this._epoch
+      ? this._epoch - new Date(this._epoch).getTimezoneOffset() * 60000
+      : 0;
+    const first = Math.ceil((wall + t0) / step) * step - wall;
     for (let t = first; t <= t1; t += step) {
       const px = ((t - t0) / span) * width;
       const tick = document.createElement('span');
@@ -788,7 +823,7 @@ export class TfRunTimeline extends HTMLElement {
       // edge ticks anchor to their own side instead of being dropped.
       if (px < 34) tick.style.transform = 'translateX(0)';
       else if (px > width - 34) tick.style.transform = 'translateX(-100%)';
-      tick.textContent = this._fmtStamp(t);
+      tick.textContent = this._fmtStamp(t, step);
       this._axis.appendChild(tick);
     }
   }
@@ -834,7 +869,7 @@ export class TfRunTimeline extends HTMLElement {
       const { t0, t1 } = this.range;
       this._rangeChip.setAttribute(
         'label',
-        `${ti('range_label', null, 'range')}: ${this._fmtStamp(t0)}–${this._fmtStamp(t1)} ✕`,
+        `${ti('range_label', null, 'range')}: ${this._fmtStamp(t0, (t1 - t0) / 4)}–${this._fmtStamp(t1, (t1 - t0) / 4)} ✕`,
       );
     }
   }
@@ -1047,7 +1082,7 @@ export class TfRunTimeline extends HTMLElement {
     if (dur !== null && Number.isFinite(ttft) && ttft > 0) {
       lines.push(`${ti('tip_ttft', null, 'TTFT')} ${this._fmtDuration(ttft)} · ${ti('tip_decode', null, 'decoding')} ${this._fmtDuration(Math.max(0, dur - ttft))}`);
     }
-    lines.push(this._fmtStamp(startOf(r)));
+    lines.push(this._fmtStamp(startOf(r), 1));
     if (r.turn != null) lines.push(ti('tip_turn', { turn: r.turn }, `turn ${r.turn}`));
     this._tip.textContent = '';
     for (const line of lines) {

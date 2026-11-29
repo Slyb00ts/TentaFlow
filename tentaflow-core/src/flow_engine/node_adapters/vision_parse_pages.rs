@@ -61,9 +61,7 @@ impl NodeAdapter for VisionParsePagesNodeAdapter {
 
         let pages = parse_page_blobs(envelope)?;
         // Konfiguracja taka jak single `vision_parse` (model/max_tokens/tryb).
-        let model = VisionParseNodeAdapter::pick_model(node, envelope);
-        let max_tokens = VisionParseNodeAdapter::pick_max_tokens(node, envelope);
-        let instruction = VisionParseNodeAdapter::instruction(node);
+        let reader = VisionParseNodeAdapter::reader(node)?;
 
         // Iterujemy strony sekwencyjnie — jeden envelope, brak fan-out. Każda
         // strona to osobny vision-chat (wspólny `parse_image_to_markdown`).
@@ -74,9 +72,7 @@ impl NodeAdapter for VisionParsePagesNodeAdapter {
                 node,
                 envelope,
                 page.blob_ref,
-                model.clone(),
-                max_tokens,
-                instruction,
+                &reader,
             )
             .await?;
             ctx.usage_sink.record(&node.id, usage);

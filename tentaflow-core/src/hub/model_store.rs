@@ -395,6 +395,9 @@ fn selected_hf_path(path: &str, selection: &ModelDownloadSelection) -> bool {
             path.ends_with(".safetensors")
                 || path.ends_with(".gguf")
                 || path.ends_with(".json")
+                // The chat template of newer repos is a file of its own; the
+                // prompt format is read from it.
+                || path.ends_with(".jinja")
                 || path.ends_with(".txt")
                 || path.ends_with(".model")
                 || path.ends_with(".tiktoken")

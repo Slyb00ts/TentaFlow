@@ -222,6 +222,13 @@ impl LlamaCppEngine {
         GenRequest {
             prompt: params.prompt.clone(),
             system_prompt: params.system_prompt.clone(),
+            chat: params
+                .chat
+                .as_ref()
+                .map(|chat| tentaflow_wrappers::llama_engine::ChatPrompt {
+                    messages: chat.messages.clone(),
+                    enable_thinking: chat.enable_thinking,
+                }),
             sampling: SamplingParams {
                 temperature: params.temperature,
                 top_p: params.top_p,

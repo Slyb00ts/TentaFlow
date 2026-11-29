@@ -10,6 +10,7 @@ pub mod backend;
 pub mod doc_vectors;
 pub mod error;
 pub mod filter;
+pub mod lexical;
 #[cfg(feature = "vector-milvus")]
 pub mod milvus_backend;
 pub mod namespace;

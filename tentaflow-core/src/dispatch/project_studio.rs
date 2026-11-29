@@ -22,7 +22,8 @@ use tentaflow_protocol::project_studio::{
     CsvImportError, EnvApprovalItem, EnvironmentInfo, GenerationRunInfo, IngestJobWire, KbHit,
     MemberInfo, MemberInputWire, MlLinkInfo, MlProjectSummaryWire, MlRoleMapEntry,
     MlSyncOutcomeWire, MyWorkEntry, NotificationWire, OverviewKpis, PerfStatsWire,
-    PerfTimelinePoint, ProjectAgentBinding, ProjectBreadcrumb, ProjectInfo, ProjectScopeOperation,
+    KnowledgeGraphEntity, KnowledgeGraphRelation, PerfTimelinePoint, ProjectAgentBinding,
+    ProjectFlowOption, ProjectBreadcrumb, ProjectInfo, ProjectScopeOperation,
     ProjectSettings, ProjectStudioPayload, ProjectTaskScope, ProjectTreeScope, RunAssignmentWire,
     RunItemWire, RunStepWire, RunnerInfo, RunnerToolchain, ScheduleInfo, ScheduleRunWire,
     SourceFileInfo, SourceInfo, SuiteCaseRef, SuiteInfo, TagInfo, TaskAttachmentUsageWire,
@@ -39,9 +40,10 @@ use crate::project_studio::models::{
 };
 use crate::project_studio::{
     activity, api_spec, archive, auto_runs, build_profiles, environments, generation, git_source,
-    ingest, media, ml_link, notifications, project_db, reports, repository, runs, schedules, tasks,
-    tests as ps_tests, zip_source,
+    ingest, media, ml_link, notifications, project_db, rag_settings, reports, repository, runs,
+    schedules, tasks, tests as ps_tests, zip_source,
 };
+use crate::project_studio::rag_settings::RagFlowKind;
 use crate::services::rbac::OrgContext;
 use crate::services::vector::error::VectorError;
 use tentaflow_sdk_spec::{FieldValue, Filter};
@@ -50,9 +52,9 @@ const PERM_READ: &str = "project_studio.read";
 const PERM_ADMIN: &str = "project_studio.admin";
 
 use crate::project_studio::{VALID_MODULES, VALID_TEMPLATES};
-/// Agent functions accepted in settings (F1 UI exposes only 'chat').
+/// Agent functions accepted in settings. The project chat is not one of them:
+/// its agents live in the project's search flow and run on the project model.
 const AGENT_FUNCTIONS: &[&str] = &[
-    "chat",
     "generator_manual",
     "generator_ui",
     "generator_api",
@@ -1260,6 +1262,7 @@ pub async fn project_studio_dispatch(
             before_message_id.as_deref(),
             *limit,
         ),
+        P::KnowledgeGraphRequest { project_id, limit } => knowledge_graph_v1(ctx, project_id, *limit),
         P::SettingsGetRequest { project_id } => settings_get_v1(ctx, project_id),
         P::SettingsSaveRequest {
             project_id,
@@ -1268,6 +1271,9 @@ pub async fn project_studio_dispatch(
             agents_json,
             modules,
             graph_extraction,
+            ingest_flow_id,
+            search_flow_id,
+            project_model,
             key_prefix,
         } => settings_save_v1(
             ctx,
@@ -1277,6 +1283,11 @@ pub async fn project_studio_dispatch(
             agents_json.as_deref(),
             modules.as_deref(),
             *graph_extraction,
+            [
+                (RagFlowKind::Ingest, ingest_flow_id.as_deref()),
+                (RagFlowKind::Search, search_flow_id.as_deref()),
+            ],
+            project_model.as_deref(),
             key_prefix.as_deref(),
         ),
         P::TagSaveRequest {
@@ -2047,6 +2058,7 @@ pub async fn project_studio_dispatch(
         | P::ProjectLifecyclePreviewResponse { .. }
         | P::ProjectLifecycleResult { .. }
         | P::ProjectScopePreviewResponse { .. }
+        | P::KnowledgeGraphResponse { .. }
         | P::TaskNotPursuedResult { .. }
         | P::TaskTransferPreviewResponse { .. }
         | P::TaskTransferResult { .. }
@@ -2347,6 +2359,10 @@ register_project_studio_variant!(
 register_project_studio_variant!(
     "ProjectStudioIngestStatusRequest",
     "tentaflow_ws_handler_ps_ingest_status"
+);
+register_project_studio_variant!(
+    "ProjectStudioKnowledgeGraphRequest",
+    "tentaflow_ws_handler_ps_knowledge_graph"
 );
 register_project_studio_variant!(
     "ProjectStudioSourceFilesListRequest",
@@ -4092,6 +4108,52 @@ fn ingest_status_v1(
 // Source files
 // =============================================================================
 
+fn knowledge_graph_v1(
+    ctx: &HandlerContext,
+    project_id: &str,
+    limit: u32,
+) -> Result<MessageBody, ProtocolError> {
+    let org = require_read(ctx)?;
+    require_project(
+        ctx,
+        org,
+        project_id,
+        ProjectArea::Knowledge,
+        ProjectPermissionLevel::Read,
+    )?;
+    let graph = ingest::project_graph(
+        &ctx.state.db,
+        &org.org_id,
+        project_id,
+        limit.clamp(1, 2000) as usize,
+    )
+    .map_err(|e| db_error("knowledge_graph", e))?;
+    Ok(ps(ProjectStudioPayload::KnowledgeGraphResponse {
+        entities: graph
+            .entities
+            .into_iter()
+            .map(|e| KnowledgeGraphEntity {
+                id: e.id,
+                name: e.name,
+                kind: e.kind,
+                file_count: e.file_count,
+            })
+            .collect(),
+        relations: graph
+            .relations
+            .into_iter()
+            .map(|(source, relation, target)| KnowledgeGraphRelation {
+                source,
+                relation,
+                target,
+            })
+            .collect(),
+        entity_total: graph.entity_total,
+        relation_total: graph.relation_total,
+        pending_total: graph.pending_total,
+    }))
+}
+
 fn source_files_list_v1(
     ctx: &HandlerContext,
     project_id: &str,
@@ -4737,6 +4799,18 @@ fn settings_get_v1(ctx: &HandlerContext, project_id: &str) -> Result<MessageBody
         })
         .collect();
 
+    let mut flow_options = Vec::new();
+    for kind in RagFlowKind::ALL {
+        let flows = rag_settings::selectable_flows(&ctx.state.db, kind)
+            .map_err(|e| db_error("settings_flows", e))?;
+        flow_options.extend(flows.into_iter().map(|flow| ProjectFlowOption {
+            is_factory: crate::db::seed::is_factory_flow(&flow.id),
+            flow_id: flow.id,
+            name: flow.name,
+            kind: kind.wire_name().to_string(),
+        }));
+    }
+
     Ok(ps(ProjectStudioPayload::SettingsGetResponse {
         settings: ProjectSettings {
             key_prefix: record.key_prefix.clone(),
@@ -4748,6 +4822,12 @@ fn settings_get_v1(ctx: &HandlerContext, project_id: &str) -> Result<MessageBody
             agents,
             tags,
             graph_extraction: ingest::graph_extraction_enabled(&pool),
+            ingest_flow_id: rag_settings::chosen_flow_id(&pool, RagFlowKind::Ingest)
+                .unwrap_or_default(),
+            search_flow_id: rag_settings::chosen_flow_id(&pool, RagFlowKind::Search)
+                .unwrap_or_default(),
+            project_model: rag_settings::project_model(&pool).unwrap_or_default(),
+            flow_options,
         },
     }))
 }
@@ -4760,6 +4840,8 @@ fn settings_save_v1(
     agents_json: Option<&str>,
     modules: Option<&[String]>,
     graph_extraction: Option<bool>,
+    rag_flows: [(RagFlowKind, Option<&str>); 2],
+    project_model: Option<&str>,
     key_prefix: Option<&str>,
 ) -> Result<MessageBody, ProtocolError> {
     let org = require_read(ctx)?;
@@ -4847,6 +4929,39 @@ fn settings_save_v1(
             "settings",
             "",
             &serde_json::json!({ "enabled": enabled }).to_string(),
+        );
+    }
+    for (kind, requested) in rag_flows {
+        let Some(flow_id) = requested else { continue };
+        rag_settings::set_flow(&ctx.state.db, &pool, kind, flow_id)
+            .map_err(ProtocolError::bad_request)?;
+        // Which pipeline reads and answers from the project's documents is a
+        // decision someone has to be able to trace afterwards.
+        activity::record(
+            &pool,
+            &org.user_id,
+            "user",
+            "settings.rag_flow_changed",
+            "settings",
+            "",
+            &serde_json::json!({ "kind": kind.wire_name(), "flow_id": flow_id.trim() }).to_string(),
+        );
+    }
+    if let Some(model) = project_model {
+        let model = model.trim();
+        if model.len() > 200 {
+            return Err(ProtocolError::bad_request("project model name is too long"));
+        }
+        repository::set_setting(&pool, rag_settings::PROJECT_MODEL_SETTING, model)
+            .map_err(|e| db_error("settings_save", e))?;
+        activity::record(
+            &pool,
+            &org.user_id,
+            "user",
+            "settings.project_model_changed",
+            "settings",
+            "",
+            &serde_json::json!({ "model": model }).to_string(),
         );
     }
     if let Some(requested) = modules {

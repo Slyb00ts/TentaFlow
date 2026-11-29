@@ -31,20 +31,21 @@ let package = Package(
         // weryfikowac tokenizacje/output naszego mlx-swift bez calego stacku.
     ],
     dependencies: [
-        // Core MLX bindings (Array, GPU, etc.). Head of PrismML's v0.31.6_prism
-        // branch: upstream 0.31.6 plus the binary g128 kernels required by Bonsai
-        // models, without affecting standard MLX models. The fork's 0.32.x commits
-        // point the mlx-c submodule at a repository that cannot be cloned publicly,
-        // so SwiftPM cannot check them out.
+        // Core MLX bindings (Array, GPU, etc.). PrismML's fork: upstream 0.32.3
+        // plus the binary g128 kernels required by Bonsai models, without
+        // affecting standard MLX models. Pinned to the branch whose mlx-c
+        // submodule is publicly clonable; the fork's `prism` head points it at a
+        // repository SwiftPM cannot check out.
         .package(
             url: "https://github.com/PrismML-Eng/mlx-swift.git",
-            revision: "9c3a80a4ce8be105540e378c2a703bfc9de57f25"
+            revision: "6ec1d330e67437561a7a8b426ff3e628bf4d15ec"
         ),
         // MLXLLM, MLXLMCommon, MLXHuggingFace — high-level LLM runtime.
-        // Capped at 3.31.x: 3.32 requires mlx-swift 0.32 (MLXLogger), which the
-        // fork pinned above does not provide.
+        // Capped at 3.32.x: 3.33 requires mlx-swift 0.33, which the fork pinned
+        // above does not provide. 3.32 is the first release whose text path
+        // runs a gemma4_unified checkpoint (Gemma 4 12B) correctly.
         .package(
-            url: "https://github.com/ml-explore/mlx-swift-lm.git", .upToNextMinor(from: "3.31.4")),
+            url: "https://github.com/ml-explore/mlx-swift-lm.git", .upToNextMinor(from: "3.32.3")),
         // swift-transformers 1.x — tokenizer HF (`Tokenizers`) dla portu Whispera
         // i dla bridge tokenizera LLM przez makra MLXHuggingFace.
         .package(url: "https://github.com/huggingface/swift-transformers.git", from: "1.4.0"),

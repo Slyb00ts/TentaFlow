@@ -42,12 +42,82 @@ default = 0
 range = { min = 0.0, max = 524288.0, step = 256.0 }
 bindings = [ { when = "native_embedded", type = "mlx_field", field = "memory_budget_mb", request_override = false } ]
 
+# `reasoning_levels` marks a model whose chat template has a thinking switch
+# (Qwen 3.5, Gemma 4, Granite 4.2). It is a switch, not a scale: a request
+# naming the level makes the model reason first, one without answers directly.
 [[model_preset]]
 id = "qwen3-5-0-8b-mlx-4bit"
 display_name = "Qwen 3.5 0.8B (MLX 4-bit)"
 repo = "mlx-community/Qwen3.5-0.8B-MLX-4bit"
 quantization = "int4"
 recommended = true
+reasoning_levels = ["high"]
+
+# Phone-sized multilingual candidates for on-device RAG with tool calling.
+# Download sizes: Qwen 3.5 2B 1.8 GB, 4B 3.1 GB; Gemma 4 E2B 3.6 GB, E4B 5.2 GB
+# (the Gemma repos also carry the vision and audio towers).
+[[model_preset]]
+id = "qwen3-5-2b-mlx-4bit"
+display_name = "Qwen 3.5 2B (MLX 4-bit)"
+repo = "mlx-community/Qwen3.5-2B-MLX-4bit"
+quantization = "int4"
+reasoning_levels = ["high"]
+
+[[model_preset]]
+id = "qwen3-5-4b-mlx-4bit"
+display_name = "Qwen 3.5 4B (MLX 4-bit)"
+repo = "mlx-community/Qwen3.5-4B-MLX-4bit"
+quantization = "int4"
+reasoning_levels = ["high"]
+
+[[model_preset]]
+id = "gemma-4-e2b-it-mlx-4bit"
+display_name = "Gemma 4 E2B (MLX 4-bit)"
+repo = "mlx-community/gemma-4-e2b-it-4bit"
+quantization = "int4"
+reasoning_levels = ["high"]
+
+[[model_preset]]
+id = "gemma-4-e4b-it-mlx-4bit"
+display_name = "Gemma 4 E4B (MLX 4-bit)"
+repo = "mlx-community/gemma-4-e4b-it-4bit"
+quantization = "int4"
+reasoning_levels = ["high"]
+
+[[model_preset]]
+id = "gemma-4-e4b-it-mlx-8bit"
+display_name = "Gemma 4 E4B (MLX 8-bit)"
+repo = "mlx-community/gemma-4-e4b-it-8bit"
+quantization = "int8"
+reasoning_levels = ["high"]
+
+[[model_preset]]
+id = "granite-4-2-8b-mlx-4bit"
+display_name = "Granite 4.2 8B (MLX 4-bit)"
+repo = "ibm-granite/granite-4.2-8b-q4-mlx"
+quantization = "int4"
+reasoning_levels = ["high"]
+
+[[model_preset]]
+id = "ministral-3-8b-instruct-mlx-4bit"
+display_name = "Ministral 3 8B Instruct (MLX 4-bit)"
+repo = "mlx-community/Ministral-3-8B-Instruct-2512-4bit"
+quantization = "int4"
+
+[[model_preset]]
+id = "gemma-4-12b-it-mlx-4bit"
+display_name = "Gemma 4 12B (MLX 4-bit)"
+repo = "mlx-community/gemma-4-12B-it-4bit"
+quantization = "int4"
+reasoning_levels = ["high"]
+
+# Workstation-sized (17.5 GB of weights): needs a Mac with 32 GB or more.
+[[model_preset]]
+id = "gemma-4-31b-it-mlx-4bit"
+display_name = "Gemma 4 31B (MLX 4-bit)"
+repo = "mlx-community/gemma-4-31b-it-4bit"
+quantization = "int4"
+reasoning_levels = ["high"]
 
 # Bielik PL Minitron 7B (agentGreg) — pruned Minitron 7B w MLX 4-bit, polski.
 # featured = osobny kafelek w katalogu LLM (mlx-swift, tylko macOS/iOS).
@@ -83,6 +153,7 @@ id = "qwen3-5-9b-mlx-4bit"
 display_name = "Qwen 3.5 9B (MLX 4-bit)"
 repo = "mlx-community/Qwen3.5-9B-MLX-4bit"
 quantization = "int4"
+reasoning_levels = ["high"]
 
 # Bonsai 27B uses PrismML's binary g128 kernels in the pinned mlx-swift fork.
 # The 5.13 GB MLX package runs on Apple Silicon without expanding to FP16.

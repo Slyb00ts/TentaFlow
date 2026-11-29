@@ -20,16 +20,22 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::flow_engine::cache::LOOP_SHOULD_EXIT_META;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::output::{OUTPUT_MODE_CITATIONS, OUTPUT_MODE_META};
+use crate::flow_engine::node_adapters::rag_graphrag::{
+    fuse_context, fuse_graph_round, graph_round_citations, META_GRAPH_FACTS, META_GRAPH_ROUND,
+};
+use crate::flow_engine::node_adapters::{setting_bool, setting_usize};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 
-/// Twardy cap całkowitej liczby zakumulowanych pasaży (anti-DoS / kontrola
-/// rozmiaru kontekstu LLM). Po przekroczeniu trzymamy `MAX_ACCUMULATED`
-/// najlepszych po score — pętla multi-hop nie może w nieskończoność rozdymać
-/// kontekstu finalnej odpowiedzi.
-pub const MAX_ACCUMULATED: usize = 20;
+/// Default of the `max_passages` setting: how many accumulated passages a block
+/// keeps (the best by score). The multi-hop loop must not grow the answer
+/// context without bound.
+pub const DEFAULT_MAX_PASSAGES: usize = 20;
+/// Ceiling of `max_passages`, whatever a flow asks for.
+const MAX_PASSAGES_LIMIT: usize = 200;
 
 /// Twardy cap długości pod-pytania (`next_query`) zwróconego przez sędziego LLM.
 /// Sędzia czyta payload pochodzący z pasaży, więc prompt-injection mógłby wymusić
@@ -37,21 +43,25 @@ pub const MAX_ACCUMULATED: usize = 20;
 /// Characters of passages one prompt may carry (~11k tokens): the judge and the
 /// answer model each also hold a system prompt, the conversation and the
 /// question inside a 32k window, so an unbounded context would overflow it.
-pub const MAX_CONTEXT_CHARS: usize = 32_000;
-pub const MAX_NEXT_QUERY_CHARS: usize = 1024;
+pub const DEFAULT_MAX_CONTEXT_CHARS: usize = 32_000;
+const MAX_CONTEXT_CHARS_LIMIT: usize = 400_000;
+pub const DEFAULT_MAX_NEXT_QUERY_CHARS: usize = 1024;
+const MAX_NEXT_QUERY_CHARS_LIMIT: usize = 8192;
 
 /// Meta-klucz: oryginalne pytanie użytkownika (stash przez `rag_query_seed` w
 /// pierwszym hopie). Sędzia i finalna odpowiedź zawsze widzą ORYGINALNE pytanie,
 /// nie bieżące pod-pytanie.
-const META_ORIGINAL_QUESTION: &str = "rag_original_question";
+pub const META_ORIGINAL_QUESTION: &str = "rag_original_question";
 /// Meta-klucz: bieżące pod-pytanie tego hopu (init = oryginalne pytanie).
 const META_CURRENT_QUERY: &str = "rag_current_query";
+/// Every query a round has already searched for, in the comparable form of
+/// [`comparable_query`]. The judge asking for one of them again cannot bring a
+/// new passage, so the loop ends instead of repeating the round.
+const META_ASKED_QUERIES: &str = "rag_asked_queries";
 /// Meta-klucz: lista zakumulowanych pasaży (rośnie między hopami).
 const META_ACCUMULATED: &str = "rag_accumulated";
 /// Meta-klucz: cytaty zrerankowane W TYM hopie (ustawiane przez reranker/vector).
 const META_CITATIONS: &str = "rag_citations";
-/// Meta-klucz harnessu pętli — `true` kończy pętlę (`loop` until).
-const META_HARNESS_DONE: &str = "harness_done";
 /// Meta key: what the judge wants an overview of. Set by `rag_judge`, consumed by
 /// `rag_overview` in the next round.
 const META_OVERVIEW_FOCUS: &str = "rag_overview_focus";
@@ -59,15 +69,59 @@ const META_OVERVIEW_FOCUS: &str = "rag_overview_focus";
 const META_OVERVIEW_DONE: &str = "rag_overview_done";
 /// Meta key: the file catalog was already added to the context.
 const META_CATALOG_DONE: &str = "rag_catalog_done";
-/// Files listed in the catalog and how much of each summary it quotes.
-const CATALOG_FILES: u32 = 40;
-const CATALOG_GIST_CHARS: usize = 300;
+/// Defaults of the `rag_overview` settings: files listed in the catalog and how
+/// much of each summary it quotes.
+const DEFAULT_CATALOG_FILES: usize = 40;
+const DEFAULT_CATALOG_GIST_CHARS: usize = 300;
 
 /// Files an overview digests. A chat turn waits for it, so a larger project is
 /// sampled instead of folded whole.
-const OVERVIEW_FILES: u32 = 40;
+const DEFAULT_OVERVIEW_FILES: usize = 40;
 /// Size of the digest the overview adds to the context.
-const OVERVIEW_DIGEST_TOKENS: u32 = 3000;
+const DEFAULT_OVERVIEW_DIGEST_TOKENS: usize = 3000;
+/// Ceilings of the overview settings: every listed file costs prompt tokens on
+/// each later round of the turn.
+const OVERVIEW_FILES_LIMIT: usize = 500;
+const OVERVIEW_DIGEST_TOKENS_LIMIT: usize = 16_000;
+
+/// How much retrieved context a block keeps, read from its own settings
+/// (`max_passages`, `max_context_chars`). Each block has its own budget, so a
+/// flow can hand the judge a smaller context than the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContextBudget {
+    pub max_passages: usize,
+    pub max_context_chars: usize,
+}
+
+impl Default for ContextBudget {
+    fn default() -> Self {
+        Self {
+            max_passages: DEFAULT_MAX_PASSAGES,
+            max_context_chars: DEFAULT_MAX_CONTEXT_CHARS,
+        }
+    }
+}
+
+impl ContextBudget {
+    pub fn from_node(node: &FlowNode) -> Self {
+        Self {
+            max_passages: setting_usize(
+                node,
+                "max_passages",
+                DEFAULT_MAX_PASSAGES,
+                1,
+                MAX_PASSAGES_LIMIT,
+            ),
+            max_context_chars: setting_usize(
+                node,
+                "max_context_chars",
+                DEFAULT_MAX_CONTEXT_CHARS,
+                1000,
+                MAX_CONTEXT_CHARS_LIMIT,
+            ),
+        }
+    }
+}
 /// Longest `focus` the judge may pass on (it is derived from user-supplied text).
 const MAX_OVERVIEW_FOCUS_CHARS: usize = 512;
 
@@ -94,9 +148,13 @@ fn passage_score(passage: &Value) -> f64 {
 
 /// Łączy `existing` (dotychczas zakumulowane) z `incoming` (pasaże tego hopu):
 /// dedup po (doc_id, chunk_index) z zachowaniem WYŻSZEGO score, sort malejąco po
-/// score, cap do `MAX_ACCUMULATED`. Czysta funkcja — fundament inwariantu, że
+/// score, cap do `max_passages`. Czysta funkcja — fundament inwariantu, że
 /// finalne cytaty = wszystkie zakumulowane pasaże (dedup, top wg score).
-pub fn merge_accumulated(existing: &[Value], incoming: &[Value]) -> Vec<Value> {
+pub fn merge_accumulated(
+    existing: &[Value],
+    incoming: &[Value],
+    max_passages: usize,
+) -> Vec<Value> {
     use std::collections::HashMap;
 
     // Mapa klucz→pasaż z najlepszym dotąd score (zachowuje kolejność wstawień
@@ -131,7 +189,7 @@ pub fn merge_accumulated(existing: &[Value], incoming: &[Value]) -> Vec<Value> {
 
     // Sort malejąco po score (stabilny względem kolejności wstawień dla remisów).
     merged.sort_by(|a, b| passage_score(b).total_cmp(&passage_score(a)));
-    merged.truncate(MAX_ACCUMULATED);
+    merged.truncate(max_passages);
     merged
 }
 
@@ -147,7 +205,7 @@ fn passages_from_meta(envelope: &FlowEnvelope, key: &str) -> Vec<Value> {
 
 /// Buduje tekst kontekstu dla LLM (sędziego / finalnej odpowiedzi) z pytania i
 /// zakumulowanych pasaży. Format jawnie numerowany, żeby model mógł cytować.
-fn build_context_text(question: &str, accumulated: &[Value]) -> String {
+fn build_context_text(question: &str, accumulated: &[Value], max_context_chars: usize) -> String {
     let mut s = String::new();
     s.push_str("Pytanie: ");
     s.push_str(question);
@@ -155,7 +213,7 @@ fn build_context_text(question: &str, accumulated: &[Value]) -> String {
     for (i, p) in accumulated.iter().enumerate() {
         // Passages arrive best first, so the budget drops the weakest ones; the
         // first always stays so an oversized chunk cannot empty the context.
-        if i > 0 && s.chars().count() >= MAX_CONTEXT_CHARS {
+        if i > 0 && s.chars().count() >= max_context_chars {
             break;
         }
         let text = p.get("text").and_then(|v| v.as_str()).unwrap_or("");
@@ -164,23 +222,21 @@ fn build_context_text(question: &str, accumulated: &[Value]) -> String {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| p.get("doc_id").map(|v| v.to_string()).unwrap_or_default());
-        let chunk = p
-            .get("chunk_index")
-            .map(|v| v.to_string())
-            .unwrap_or_default();
-        // The answer model copies this header into its reply, so name the file
-        // when the hit knows it instead of exposing an opaque id.
-        let source = match p
+        let source = p
             .get("path")
             .and_then(|v| v.as_str())
             .filter(|v| !v.is_empty())
-        {
-            Some(path) => format!("plik={path}"),
-            None => format!("doc={doc}"),
-        };
-        // 1-based and in citation order: the answer cites `[n]` and the UI labels
-        // each source fragment with the same number.
-        s.push_str(&format!("[{}] ({source} chunk={chunk}) {text}\n", i + 1));
+            .unwrap_or(&doc);
+        // 1-based and in citation order: the answer cites `[Fn]` and the UI
+        // labels each source fragment with the same number. The label is the
+        // only bracketed thing in the header — a model copies what it sees
+        // there — and it carries a letter because a bare number is also what
+        // a numbered list inside the text looks like: asked for "[n]", a model
+        // cited "[6]" for item 6 of a list in a context of five fragments.
+        s.push_str(&format!(
+            "=== Fragment [F{}] — plik: {source} ===\n{text}\n\n",
+            i + 1
+        ));
     }
     s
 }
@@ -280,7 +336,10 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
         "rag_accumulate"
     }
     fn input_ports(&self) -> Vec<PortSpec> {
-        vec![PortSpec::new("in", FlowDataType::Any)]
+        vec![
+            PortSpec::new("in", FlowDataType::Any),
+            PortSpec::new("graph", FlowDataType::Any),
+        ]
     }
     fn output_ports(&self) -> Vec<PortSpec> {
         vec![PortSpec::new("full", FlowDataType::Text)]
@@ -288,21 +347,34 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
 
     async fn execute(
         &self,
-        _node: &FlowNode,
+        node: &FlowNode,
         inputs: &[NodeInput],
         _ctx: &ExecutionContext,
     ) -> Result<FlowEnvelope> {
+        // Two branches may meet here. The vector branch carries this round's
+        // passages and is the envelope the round continues on; the graph
+        // branch only reports what it found.
+        let graph_round = inputs
+            .iter()
+            .find_map(|i| i.envelope.meta.get(META_GRAPH_ROUND))
+            .cloned();
         let input = inputs
-            .first()
+            .iter()
+            .find(|i| !i.envelope.meta.contains_key(META_GRAPH_ROUND))
+            .or_else(|| inputs.first())
             .ok_or_else(|| anyhow!("rag_accumulate: brak krawędzi wejściowej"))?;
         let mut out: FlowEnvelope = (*input.envelope).clone();
+        let budget = ContextBudget::from_node(node);
 
         // Pasaże tego hopu = rerankowane cytaty (reranker nadpisał rag_citations
         // rerankowaną kolejnością + score cross-encodera). Łączymy z dotąd
-        // zakumulowanymi, dedup po (doc_id, chunk_index), cap MAX_ACCUMULATED.
+        // zakumulowanymi, dedup po (doc_id, chunk_index), cap `max_passages`.
         let existing = passages_from_meta(&out, META_ACCUMULATED);
-        let incoming = passages_from_meta(&out, META_CITATIONS);
-        let merged = merge_accumulated(&existing, &incoming);
+        let mut incoming = passages_from_meta(&out, META_CITATIONS);
+        // Fragments the graph branch reached join the same list: one
+        // numbering for the model to cite and for the reader to open.
+        incoming.extend(graph_round_citations(graph_round.as_ref()));
+        let merged = merge_accumulated(&existing, &incoming, budget.max_passages);
 
         out.meta
             .insert(META_ACCUMULATED.to_string(), Value::Array(merged.clone()));
@@ -317,7 +389,9 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
             .or_else(|| out.meta.get(META_CURRENT_QUERY).and_then(|v| v.as_str()))
             .unwrap_or("")
             .to_string();
-        out.payload = FlowValue::Text(build_context_text(&question, &merged));
+        let vector_context = build_context_text(&question, &merged, budget.max_context_chars);
+        let context = fuse_graph_round(&mut out, graph_round.as_ref(), &vector_context);
+        out.payload = FlowValue::Text(context);
         Ok(out)
     }
 }
@@ -356,6 +430,16 @@ pub struct JudgeVerdict {
 /// Brak parsowalnego JSON-a albo `enough` nie-bool → traktujemy jako „starczy"
 /// (bezpieczny default: kończymy pętlę zamiast pętlić w nieskończoność na
 /// niejasnym werdykcie). `next_query` pusty/whitespace → None.
+/// A query reduced to what makes two queries the same search: case and spacing
+/// do not change what the vector search returns.
+fn comparable_query(query: &str) -> String {
+    query
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
 pub fn parse_judge_verdict(raw: &str) -> JudgeVerdict {
     let json = extract_json_object(raw);
     let Some(v) = json else {
@@ -391,7 +475,7 @@ pub fn parse_judge_verdict(raw: &str) -> JudgeVerdict {
 
 /// Wyłuskuje pierwszy obiekt JSON z tekstu (model może owinąć go w prozę albo
 /// fence ```json). Najpierw próba parsowania całości, potem wycinek od pierwszego
-/// `{` do ostatniego `}`.
+/// `{` do ostatniego `}`, na końcu obiekt o zbilansowanych nawiasach.
 pub(crate) fn extract_json_object(raw: &str) -> Option<Value> {
     let trimmed = raw.trim();
     if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
@@ -400,19 +484,66 @@ pub(crate) fn extract_json_object(raw: &str) -> Option<Value> {
         }
     }
     let start = trimmed.find('{')?;
-    let end = trimmed.rfind('}')?;
-    if end <= start {
-        return None;
+    if let Some(end) = trimmed.rfind('}').filter(|end| *end > start) {
+        if let Some(v) = serde_json::from_str::<Value>(&trimmed[start..=end])
+            .ok()
+            .filter(|v| v.is_object())
+        {
+            return Some(v);
+        }
     }
-    serde_json::from_str::<Value>(&trimmed[start..=end])
+    serde_json::from_str::<Value>(&balanced_object(&trimmed[start..])?)
         .ok()
         .filter(|v| v.is_object())
+}
+
+/// The object that opens at the start of `text`, cut where its braces balance
+/// and closed where they do not. A small model ending a long list writes one
+/// closer too many (`]}}`) or one too few (`]`) often enough that a tenth of
+/// the batches of a legal text were lost to it. An answer cut inside a string
+/// is not repaired: its last item is incomplete.
+fn balanced_object(text: &str) -> Option<String> {
+    let mut open: Vec<char> = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for (i, c) in text.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '{' => open.push('}'),
+            '[' => open.push(']'),
+            '}' | ']' => {
+                if open.pop() != Some(c) {
+                    return None;
+                }
+                if open.is_empty() {
+                    return Some(text[..=i].to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    if in_string || open.is_empty() {
+        return None;
+    }
+    let mut closed = text.trim_end().trim_end_matches(',').to_string();
+    closed.extend(open.iter().rev());
+    Some(closed)
 }
 
 #[async_trait]
 impl NodeAdapter for RagJudgeNodeAdapter {
     fn node_type(&self) -> &str {
-        "rag_judge"
+        crate::flow_engine::cache::RAG_JUDGE_NODE_TYPE
     }
     fn input_ports(&self) -> Vec<PortSpec> {
         vec![PortSpec::new("in", FlowDataType::Text)]
@@ -423,20 +554,27 @@ impl NodeAdapter for RagJudgeNodeAdapter {
 
     async fn execute(
         &self,
-        _node: &FlowNode,
+        node: &FlowNode,
         inputs: &[NodeInput],
         _ctx: &ExecutionContext,
     ) -> Result<FlowEnvelope> {
         let input = inputs
             .first()
             .ok_or_else(|| anyhow!("rag_judge: brak krawędzi wejściowej"))?;
+        let max_next_query_chars = setting_usize(
+            node,
+            "max_next_query_chars",
+            DEFAULT_MAX_NEXT_QUERY_CHARS,
+            16,
+            MAX_NEXT_QUERY_CHARS_LIMIT,
+        );
         let mut out: FlowEnvelope = (*input.envelope).clone();
 
         let raw = out.payload.as_text().unwrap_or_default().to_string();
         let verdict = parse_judge_verdict(&raw);
 
-        // The judge `llm` node appends its own prompt and JSON reply to the
-        // conversation. Left in place, the answer model of the shell sees an
+        // A judge run as an `llm` block appends its own prompt and JSON reply to
+        // the conversation. Left in place, the answer model of the shell sees an
         // earlier assistant turn shaped like `{"enough": true}` and imitates it
         // instead of answering, and later rounds would judge their own verdicts.
         out.context.messages.clear();
@@ -445,7 +583,7 @@ impl NodeAdapter for RagJudgeNodeAdapter {
         // prompt-injection mógłby wstrzyknąć ogromne `next_query` idące do
         // embed/search. Po przycięciu pusty string → brak sensownego pod-pytania.
         let next_query = verdict.next_query.and_then(|next| {
-            let capped: String = next.chars().take(MAX_NEXT_QUERY_CHARS).collect();
+            let capped: String = next.chars().take(max_next_query_chars).collect();
             let capped = capped.trim().to_string();
             (!capped.is_empty()).then_some(capped)
         });
@@ -464,7 +602,49 @@ impl NodeAdapter for RagJudgeNodeAdapter {
                 .collect();
             out.meta
                 .insert(META_OVERVIEW_FOCUS.to_string(), Value::String(focus));
-            out.meta.remove(META_HARNESS_DONE);
+            out.meta
+                .insert(LOOP_SHOULD_EXIT_META.to_string(), Value::Bool(false));
+            return Ok(out);
+        }
+
+        let mut asked: Vec<String> = out
+            .meta
+            .get(META_ASKED_QUERIES)
+            .and_then(|v| v.as_array())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|q| q.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let searched = out
+            .meta
+            .get(META_CURRENT_QUERY)
+            .or_else(|| out.meta.get(META_ORIGINAL_QUESTION))
+            .and_then(|v| v.as_str())
+            .map(comparable_query)
+            .filter(|q| !q.is_empty());
+        if let Some(searched) = searched {
+            if !asked.contains(&searched) {
+                asked.push(searched);
+            }
+        }
+        let next_query = next_query.filter(|next| !asked.contains(&comparable_query(next)));
+        out.meta
+            .insert(META_ASKED_QUERIES.to_string(), serde_json::json!(asked));
+
+        // What the plan set out to look for is searched whatever the judge
+        // says: it reads one round's fragments, the plan read the question.
+        let mut planned = planned_queries(&out);
+        planned.retain(|query| !asked.contains(&comparable_query(query)));
+        if !planned.is_empty() {
+            let next = planned.remove(0);
+            out.meta
+                .insert(META_PLANNED_QUERIES.to_string(), serde_json::json!(planned));
+            out.meta
+                .insert(META_CURRENT_QUERY.to_string(), Value::String(next));
+            out.meta
+                .insert(LOOP_SHOULD_EXIT_META.to_string(), Value::Bool(false));
             return Ok(out);
         }
 
@@ -474,14 +654,15 @@ impl NodeAdapter for RagJudgeNodeAdapter {
             Some(next) if !verdict.enough => {
                 out.meta
                     .insert(META_CURRENT_QUERY.to_string(), Value::String(next));
-                out.meta.remove(META_HARNESS_DONE);
+                out.meta
+                .insert(LOOP_SHOULD_EXIT_META.to_string(), Value::Bool(false));
             }
-            // Starczy (albo sędzia nie podał pod-pytania) → zakończ pętlę. Bez
+            // Starczy (albo sędzia nie podał nowego pod-pytania) → zakończ pętlę. Bez
             // next_query nie ma czego dalej szukać, więc też kończymy — inaczej
             // kolejny hop powtórzyłby identyczne zapytanie (jałowy obrót).
             _ => {
                 out.meta
-                    .insert(META_HARNESS_DONE.to_string(), Value::Bool(true));
+                    .insert(LOOP_SHOULD_EXIT_META.to_string(), Value::Bool(true));
             }
         }
         Ok(out)
@@ -515,7 +696,13 @@ fn project_id_from_scope(scope: &str) -> Option<&str> {
 /// Adds a passage that spans the whole project at the top of the accumulated
 /// context, so the judge, the answer and the citation list treat it like any
 /// retrieved passage.
-fn insert_top_passage(out: &mut FlowEnvelope, doc_id: &str, title: &str, text: String) {
+fn insert_top_passage(
+    out: &mut FlowEnvelope,
+    doc_id: &str,
+    title: &str,
+    text: String,
+    budget: ContextBudget,
+) {
     let mut accumulated = passages_from_meta(out, META_ACCUMULATED);
     accumulated.insert(
         0,
@@ -529,7 +716,7 @@ fn insert_top_passage(out: &mut FlowEnvelope, doc_id: &str, title: &str, text: S
     );
     out.meta.insert(
         META_ACCUMULATED.to_string(),
-        Value::Array(merge_accumulated(&accumulated, &[])),
+        Value::Array(merge_accumulated(&accumulated, &[], budget.max_passages)),
     );
     let question = out
         .meta
@@ -537,14 +724,25 @@ fn insert_top_passage(out: &mut FlowEnvelope, doc_id: &str, title: &str, text: S
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    out.payload = FlowValue::Text(build_context_text(
+    let context = build_context_text(
         &question,
         &passages_from_meta(out, META_ACCUMULATED),
-    ));
+        budget.max_context_chars,
+    );
+    let graph_facts = out
+        .meta
+        .get(META_GRAPH_FACTS)
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    out.payload = FlowValue::Text(fuse_context(&context, graph_facts));
 }
 
 /// One line per file: path plus the opening of its stored summary.
-fn catalog_text(rows: &[crate::project_studio::summary::StoredSummary], total: u32) -> String {
+fn catalog_text(
+    rows: &[crate::project_studio::summary::StoredSummary],
+    total: u32,
+    gist_chars: usize,
+) -> String {
     let mut text = format!(
         "Pliki w projekcie ({} z {total}), kazdy z poczatkiem streszczenia (wpis zakonczony znakiem […] jest SKROCONY):\n",
         rows.len()
@@ -553,8 +751,8 @@ fn catalog_text(rows: &[crate::project_studio::summary::StoredSummary], total: u
         let gist: String = r.summary.split_whitespace().collect::<Vec<_>>().join(" ");
         // A cut preview is marked, or the answer model reads the missing tail
         // (a code, a number) as absent and invents it.
-        let gist = if gist.chars().count() > CATALOG_GIST_CHARS {
-            let head: String = gist.chars().take(CATALOG_GIST_CHARS).collect();
+        let gist = if gist.chars().count() > gist_chars {
+            let head: String = gist.chars().take(gist_chars).collect();
             format!("{head} […]")
         } else {
             gist
@@ -578,11 +776,43 @@ impl NodeAdapter for RagOverviewNodeAdapter {
 
     async fn execute(
         &self,
-        _node: &FlowNode,
+        node: &FlowNode,
         inputs: &[NodeInput],
         ctx: &ExecutionContext,
     ) -> Result<FlowEnvelope> {
         use crate::project_studio::{knowledge, project_db, summary};
+
+        let budget = ContextBudget::from_node(node);
+        let catalog_enabled = setting_bool(node, "catalog_enabled", true);
+        let overview_enabled = setting_bool(node, "overview_enabled", true);
+        let catalog_files = setting_usize(
+            node,
+            "catalog_files",
+            DEFAULT_CATALOG_FILES,
+            1,
+            OVERVIEW_FILES_LIMIT,
+        ) as u32;
+        let catalog_gist_chars = setting_usize(
+            node,
+            "catalog_gist_chars",
+            DEFAULT_CATALOG_GIST_CHARS,
+            20,
+            4000,
+        );
+        let overview_files = setting_usize(
+            node,
+            "overview_files",
+            DEFAULT_OVERVIEW_FILES,
+            1,
+            OVERVIEW_FILES_LIMIT,
+        ) as u32;
+        let overview_digest_tokens = setting_usize(
+            node,
+            "overview_digest_tokens",
+            DEFAULT_OVERVIEW_DIGEST_TOKENS,
+            200,
+            OVERVIEW_DIGEST_TOKENS_LIMIT,
+        ) as u32;
 
         let input = inputs
             .first()
@@ -608,21 +838,26 @@ impl NodeAdapter for RagOverviewNodeAdapter {
             let (Some(project_id), Some(user_id)) = (project_id, ctx.user_id.as_deref()) else {
                 return Ok(out);
             };
-            if out.meta.contains_key(META_CATALOG_DONE) {
+            if !catalog_enabled || out.meta.contains_key(META_CATALOG_DONE) {
                 return Ok(out);
             }
             out.meta
                 .insert(META_CATALOG_DONE.to_string(), Value::Bool(true));
             knowledge::require_member(&org, project_id, user_id)?;
             let pool = project_db::open(project_id)?;
-            let (rows, total) = summary::list_summaries(&pool, &[], 0, CATALOG_FILES)?;
+            let (rows, total) = summary::list_summaries(&pool, &[], 0, catalog_files)?;
             if rows.is_empty() {
                 return Ok(out);
             }
-            let text = catalog_text(&rows, total);
-            insert_top_passage(&mut out, "project-files", "Pliki projektu", text);
+            let text = catalog_text(&rows, total, catalog_gist_chars);
+            insert_top_passage(&mut out, "project-files", "Pliki projektu", text, budget);
             return Ok(out);
         };
+        // The judge's request is consumed either way: a disabled overview must
+        // not leave the focus behind for a later round.
+        if !overview_enabled {
+            return Ok(out);
+        }
         let project_id = project_id.ok_or_else(|| anyhow!("rag_overview: not a project scope"))?;
         let user_id = ctx
             .user_id
@@ -645,10 +880,10 @@ impl NodeAdapter for RagOverviewNodeAdapter {
         if total == 0 {
             return Ok(out);
         }
-        let rows = if total <= OVERVIEW_FILES {
-            summary::list_summaries(&pool, &[], 0, OVERVIEW_FILES)?.0
+        let rows = if total <= overview_files {
+            summary::list_summaries(&pool, &[], 0, overview_files)?.0
         } else {
-            summary::random_summaries(&pool, &[], OVERVIEW_FILES)?
+            summary::random_summaries(&pool, &[], overview_files)?
         };
         let model = summary::ContextModel {
             llm: ctx.llm.clone(),
@@ -659,13 +894,19 @@ impl NodeAdapter for RagOverviewNodeAdapter {
         };
         let used = rows.len();
         let digest =
-            summary::digest_rows(&model, rows, total, &focus, OVERVIEW_DIGEST_TOKENS).await?;
+            summary::digest_rows(&model, rows, total, &focus, overview_digest_tokens).await?;
         let text = format!(
             "Zbiorcze podsumowanie projektu na podstawie {used} z {total} streszczen plikow:\n{}",
             digest["digest"].as_str().unwrap_or_default()
         );
 
-        insert_top_passage(&mut out, "project-overview", "Podsumowanie projektu", text);
+        insert_top_passage(
+            &mut out,
+            "project-overview",
+            "Podsumowanie projektu",
+            text,
+            budget,
+        );
         Ok(out)
     }
 }
@@ -703,7 +944,7 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
 
     async fn execute(
         &self,
-        _node: &FlowNode,
+        node: &FlowNode,
         inputs: &[NodeInput],
         _ctx: &ExecutionContext,
     ) -> Result<FlowEnvelope> {
@@ -711,11 +952,16 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
             .first()
             .ok_or_else(|| anyhow!("rag_finalize: brak krawędzi wejściowej"))?;
         let mut out: FlowEnvelope = (*input.envelope).clone();
+        let budget = ContextBudget::from_node(node);
 
         // Po pętli payload to werdykt sędziego ostatniego hopu — odbudowujemy
         // payload jako kontekst (oryginalne pytanie + WSZYSTKIE zakumulowane
         // pasaże) dla finalnego LLM, który ma na ich podstawie odpowiedzieć.
-        let accumulated = passages_from_meta(&out, META_ACCUMULATED);
+        let accumulated = merge_accumulated(
+            &passages_from_meta(&out, META_ACCUMULATED),
+            &[],
+            budget.max_passages,
+        );
         let question = out
             .meta
             .get(META_ORIGINAL_QUESTION)
@@ -725,23 +971,37 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
         // GraphRAG (E3.2): finalny kontekst FUZUJE pasaże wektorowe z faktami
         // grafowymi ostatniego hopu (meta.rag_graph_facts), żeby finalny LLM —
         // tak jak sędzia — widział OBA źródła. Brak faktów → sam kontekst pasaży.
-        let vector_context = build_context_text(&question, &accumulated);
+        let vector_context =
+            build_context_text(&question, &accumulated, budget.max_context_chars);
         let graph_facts = out
             .meta
-            .get(crate::flow_engine::node_adapters::rag_graphrag::META_GRAPH_FACTS)
+            .get(META_GRAPH_FACTS)
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        out.payload = FlowValue::Text(
-            crate::flow_engine::node_adapters::rag_graphrag::fuse_context(
-                &vector_context,
-                graph_facts,
-            ),
-        );
+        let mut context = fuse_context(&vector_context, graph_facts);
+        // A second answer is written knowing why the first one was rejected.
+        let retry_note = node.config.get("retry_note").and_then(|v| v.as_str()).unwrap_or("");
+        if let Some(reason) = out.meta.get(META_REJECTED_REASON).and_then(|v| v.as_str()) {
+            if !retry_note.trim().is_empty() {
+                context.push_str("\n\n");
+                context.push_str(&retry_note.replace(REASON_PLACEHOLDER, reason));
+            }
+        }
+        out.payload = FlowValue::Text(context);
 
         // Cytaty finalnej odpowiedzi = WSZYSTKIE zakumulowane pasaże (dedup, top
         // wg score) — przepinamy je na rag_citations, bo output emituje stamtąd.
         out.meta
             .insert(META_CITATIONS.to_string(), Value::Array(accumulated));
+
+        // The chat checks the figures of the answer against these fragments
+        // and replaces an answer that fails with this text; empty = no check.
+        if let Some(notice) = node.config.get("unconfirmed_notice").and_then(|v| v.as_str()) {
+            out.meta.insert(
+                crate::project_studio::citations::UNCONFIRMED_NOTICE_META.to_string(),
+                Value::String(notice.to_string()),
+            );
+        }
 
         // Terminal shape of the shared RAG shell. A caller that did not choose
         // one gets the citation block, because a blocking RAG answer stripped
@@ -751,6 +1011,376 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
         out.meta
             .entry(OUTPUT_MODE_META.to_string())
             .or_insert_with(|| Value::String(OUTPUT_MODE_CITATIONS.to_string()));
+        Ok(out)
+    }
+}
+
+// =============================================================================
+// rag_answer_check / rag_answer_verdict — the answer is read once more, against
+// the fragments it cites, before the chat stores it
+// =============================================================================
+
+/// Meta key holding the text that replaces an answer the verifier rejected.
+pub const META_ANSWER_REJECTED: &str = "rag_answer_rejected";
+/// Meta key holding the answer written after a rejection; the chat stores it
+/// in place of the streamed one.
+pub const META_ANSWER_REPAIRED: &str = "rag_answer_repaired";
+const META_REJECTED_NOTICE: &str = "rag_rejected_notice";
+const META_REJECTED_REASON: &str = "rag_rejected_reason";
+const META_CHECKED_CHARS: &str = "rag_checked_chars";
+/// A rejected answer longer than this keeps its warning but is not rewritten:
+/// in a long overview the verifier always finds one loose sentence, and a
+/// second answer of the same length draws the same verdict.
+const DEFAULT_REPAIR_MAX_ANSWER_CHARS: usize = 1200;
+const REASON_PLACEHOLDER: &str = "{reason}";
+
+/// Builds what the verifying agent reads: the question, the answer as the
+/// model wrote it and the fragments that answer cites. A model with the right
+/// fragment first in its context still answered from the other document's
+/// fragment; reading the finished answer against its own sources is a far
+/// easier task than writing it, and catches exactly that.
+pub struct RagAnswerCheckNodeAdapter;
+
+impl RagAnswerCheckNodeAdapter {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for RagAnswerCheckNodeAdapter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl NodeAdapter for RagAnswerCheckNodeAdapter {
+    fn node_type(&self) -> &str {
+        "rag_answer_check"
+    }
+    fn input_ports(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("in", FlowDataType::Any)]
+    }
+    fn output_ports(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("full", FlowDataType::Text)]
+    }
+
+    async fn execute(
+        &self,
+        node: &FlowNode,
+        inputs: &[NodeInput],
+        _ctx: &ExecutionContext,
+    ) -> Result<FlowEnvelope> {
+        let input = inputs
+            .first()
+            .ok_or_else(|| anyhow!("rag_answer_check: no input edge"))?;
+        let mut out: FlowEnvelope = (*input.envelope).clone();
+        let answer = out.payload.as_text().unwrap_or("").to_string();
+        // An earlier verdict on this envelope means this is the second answer:
+        // it replaces the streamed one, and is judged on its own.
+        out.meta.remove(META_ANSWER_REJECTED);
+        out.meta.insert(
+            META_CHECKED_CHARS.to_string(),
+            Value::from(answer.chars().count() as u64),
+        );
+        if out.meta.remove(META_REJECTED_REASON).is_some() {
+            out.meta
+                .insert(META_ANSWER_REPAIRED.to_string(), Value::String(answer.clone()));
+        }
+        let question = out
+            .meta
+            .get(META_ORIGINAL_QUESTION)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let cited = crate::project_studio::citations::settle(&answer, out.meta.get(META_CITATIONS))
+            .citations
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        let max_chars = ContextBudget::from_node(node).max_context_chars;
+        let mut text = format!("Pytanie: {question}\n\nOdpowiedź asystenta:\n{answer}\n\nFragmenty, na które odpowiedź się powołuje:\n");
+        if cited.is_empty() {
+            text.push_str("(brak)\n");
+        }
+        for fragment in &cited {
+            if text.chars().count() >= max_chars {
+                break;
+            }
+            let n = fragment.get("n").and_then(|v| v.as_u64()).unwrap_or(0);
+            let body = fragment.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let file = fragment.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            text.push_str(&format!("=== Fragment [F{n}] — plik: {file} ===\n{body}\n\n"));
+        }
+        out.payload = FlowValue::Text(text);
+        // The verifier reads this one text; the conversation the answer was
+        // written in would only invite it to answer the question itself.
+        out.context.messages.clear();
+        if let Some(notice) = node.config.get("rejected_notice").and_then(|v| v.as_str()) {
+            out.meta
+                .insert(META_REJECTED_NOTICE.to_string(), Value::String(notice.to_string()));
+        }
+        Ok(out)
+    }
+}
+
+/// Reads the verifier's `{"errors": [..], "query": "…"}`. An answer it
+/// rejects is replaced by the block's notice; a reply that cannot be read
+/// leaves the answer alone, because a verifier that failed proves nothing.
+pub struct RagAnswerVerdictNodeAdapter;
+
+impl RagAnswerVerdictNodeAdapter {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for RagAnswerVerdictNodeAdapter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Why the verifier rejected an answer, and what it would look up to settle it.
+#[derive(Debug, PartialEq)]
+pub struct AnswerRejection {
+    pub reason: String,
+    pub query: Option<String>,
+}
+
+/// `None` when the answer stands or the reply cannot be read. The verifier
+/// lists the claims it found wrong (`{"errors": [..], "query": ".."}`): asked
+/// for a yes/no, a small model answered "no" with a reason that agreed with
+/// the answer, while an empty list leaves it nothing to misread.
+pub fn parse_answer_verdict(raw: &str) -> Option<AnswerRejection> {
+    let verdict = extract_json_object(raw)?;
+    let errors: Vec<&str> = verdict
+        .get("errors")?
+        .as_array()?
+        .iter()
+        .filter_map(|e| e.as_str())
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .collect();
+    if errors.is_empty() {
+        return None;
+    }
+    Some(AnswerRejection {
+        reason: errors.join(" "),
+        query: verdict
+            .get("query")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string),
+    })
+}
+
+#[async_trait]
+impl NodeAdapter for RagAnswerVerdictNodeAdapter {
+    fn node_type(&self) -> &str {
+        "rag_answer_verdict"
+    }
+    fn input_ports(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("in", FlowDataType::Any)]
+    }
+    fn output_ports(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("full", FlowDataType::Text)]
+    }
+
+    async fn execute(
+        &self,
+        node: &FlowNode,
+        inputs: &[NodeInput],
+        _ctx: &ExecutionContext,
+    ) -> Result<FlowEnvelope> {
+        let input = inputs
+            .first()
+            .ok_or_else(|| anyhow!("rag_answer_verdict: no input edge"))?;
+        let mut out: FlowEnvelope = (*input.envelope).clone();
+        let rejection = parse_answer_verdict(out.payload.as_text().unwrap_or(""));
+        let notice = out
+            .meta
+            .remove(META_REJECTED_NOTICE)
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
+        let Some(rejection) = rejection.filter(|_| !notice.trim().is_empty()) else {
+            return Ok(out);
+        };
+        out.meta.insert(
+            META_ANSWER_REJECTED.to_string(),
+            Value::String(notice.replace(REASON_PLACEHOLDER, &rejection.reason)),
+        );
+        let checked_chars = out
+            .meta
+            .remove(META_CHECKED_CHARS)
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize;
+        if checked_chars
+            > setting_usize(node, "repair_max_answer_chars", DEFAULT_REPAIR_MAX_ANSWER_CHARS, 0, 100_000)
+        {
+            return Ok(out);
+        }
+        // A repair round behind this block searches for what the verifier
+        // missed, or for the question again when it named nothing.
+        let query: String = rejection
+            .query
+            .or_else(|| {
+                out.meta
+                    .get(META_ORIGINAL_QUESTION)
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            })
+            .unwrap_or_default()
+            .chars()
+            .take(DEFAULT_MAX_NEXT_QUERY_CHARS)
+            .collect();
+        if !query.trim().is_empty() {
+            out.meta
+                .insert(META_CURRENT_QUERY.to_string(), Value::String(query));
+        }
+        out.meta
+            .insert(META_REJECTED_REASON.to_string(), Value::String(rejection.reason));
+        Ok(out)
+    }
+}
+
+// =============================================================================
+// rag_plan — what to search for, read from the question before the first search
+// =============================================================================
+
+const META_PLANNED_QUERIES: &str = "rag_planned_queries";
+const DEFAULT_PLANNED_QUERIES: usize = 2;
+
+fn planned_queries(envelope: &FlowEnvelope) -> Vec<String> {
+    envelope
+        .meta
+        .get(META_PLANNED_QUERIES)
+        .and_then(|v| v.as_array())
+        .map(|list| list.iter().filter_map(|q| q.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+/// Letters of a word that identify it across its inflected forms.
+const QUERY_STEM_CHARS: usize = 5;
+
+/// The words a query searches by: longer than a function word, cut to a stem,
+/// lowercased. Numbers stay whole — "art. 31" and "art. 32" are different.
+fn query_stems(query: &str) -> std::collections::HashSet<String> {
+    query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.chars().count() > 3 || word.chars().any(|c| c.is_ascii_digit()))
+        .map(|word| {
+            let lower = word.to_lowercase();
+            if lower.chars().any(|c| c.is_ascii_digit()) {
+                lower
+            } else {
+                lower.chars().take(QUERY_STEM_CHARS).collect()
+            }
+        })
+        .collect()
+}
+
+/// The planner's `{"overview": bool, "queries": [..]}`; an unreadable reply
+/// plans nothing and the search runs on the question alone.
+pub fn parse_plan(raw: &str) -> (bool, Vec<String>) {
+    let Some(plan) = extract_json_object(raw) else {
+        return (false, Vec::new());
+    };
+    let overview = plan.get("overview").and_then(|v| v.as_bool()).unwrap_or(false);
+    let queries = plan
+        .get("queries")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|q| q.as_str())
+                .map(str::trim)
+                .filter(|q| !q.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    (overview, queries)
+}
+
+/// Turns the planning agent's reply into the search rounds of the loop behind
+/// it. One search on the user's own words finds one provision; a question that
+/// needs several facts, or is about the documents as a whole, got "I do not
+/// know" from fragments that each answered a part of it.
+pub struct RagPlanNodeAdapter;
+
+impl RagPlanNodeAdapter {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for RagPlanNodeAdapter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl NodeAdapter for RagPlanNodeAdapter {
+    fn node_type(&self) -> &str {
+        "rag_plan"
+    }
+    fn input_ports(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("in", FlowDataType::Any)]
+    }
+    fn output_ports(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("full", FlowDataType::Text)]
+    }
+
+    async fn execute(
+        &self,
+        node: &FlowNode,
+        inputs: &[NodeInput],
+        ctx: &ExecutionContext,
+    ) -> Result<FlowEnvelope> {
+        let input = inputs
+            .first()
+            .ok_or_else(|| anyhow!("rag_plan: no input edge"))?;
+        let mut out: FlowEnvelope = (*input.envelope).clone();
+        let (overview, queries) = parse_plan(out.payload.as_text().unwrap_or(""));
+        // The planning agent replaced the payload with its plan; the search
+        // behind this block starts from what the flow was asked.
+        let question = ctx
+            .initial_envelope
+            .payload
+            .as_text()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .ok_or_else(|| anyhow!("rag_plan: the flow was not started with a text question"))?
+            .to_string();
+        let overview = overview && setting_bool(node, "overview_enabled", true);
+        // A question about the collection is answered from the file overview;
+        // extra searches only delay it.
+        let max_queries = if overview {
+            0
+        } else {
+            setting_usize(node, "max_queries", DEFAULT_PLANNED_QUERIES, 0, 8)
+        };
+        // A planned query earns its round by looking for something the
+        // searches before it did not: a small model restates the question as
+        // its first "query", and that round would find the same fragments.
+        let mut searched = query_stems(&question);
+        let mut planned: Vec<String> = Vec::new();
+        for query in queries {
+            let query: String = query.chars().take(DEFAULT_MAX_NEXT_QUERY_CHARS).collect();
+            let stems = query_stems(&query);
+            if planned.len() < max_queries && stems.iter().any(|stem| !searched.contains(stem)) {
+                searched.extend(stems);
+                planned.push(query);
+            }
+        }
+        out.meta
+            .insert(META_PLANNED_QUERIES.to_string(), serde_json::json!(planned));
+        if overview {
+            out.meta
+                .insert(META_OVERVIEW_FOCUS.to_string(), Value::String(question.clone()));
+        }
+        out.payload = FlowValue::Text(question);
         Ok(out)
     }
 }
@@ -785,6 +1415,17 @@ mod tests {
     // --- merge_accumulated (dedup + cap) -----------------------------------
 
     #[test]
+    fn json_object_survives_a_surplus_or_missing_closer() {
+        let surplus = r#"{"relations":[{"source":"a","relation":"r","target":"b }"}]}}"#;
+        let missing = r#"{"relations":[{"source":"a","relation":"r","target":"b"}]"#;
+        for raw in [surplus, missing] {
+            let value = extract_json_object(raw).expect("repaired");
+            assert_eq!(value["relations"].as_array().map(Vec::len), Some(1), "{raw}");
+        }
+        assert!(extract_json_object(r#"{"relations":[{"source":"a","rel"#).is_none());
+    }
+
+    #[test]
     fn merge_dedups_by_doc_and_chunk_keeping_best_score() {
         let existing = vec![json!({"doc_id": "d1", "chunk_index": 0, "text": "a", "score": 0.2})];
         // Ten sam (d1,0) z wyższym score nadpisuje; (d1,1) to nowy pasaż.
@@ -792,7 +1433,7 @@ mod tests {
             json!({"doc_id": "d1", "chunk_index": 0, "text": "a-better", "score": 0.9}),
             json!({"doc_id": "d1", "chunk_index": 1, "text": "b", "score": 0.5}),
         ];
-        let merged = merge_accumulated(&existing, &incoming);
+        let merged = merge_accumulated(&existing, &incoming, DEFAULT_MAX_PASSAGES);
         assert_eq!(merged.len(), 2, "dedup po (doc_id,chunk_index)");
         // Najlepszy score pierwszy; (d1,0) zachował WYŻSZY score (0.9) i jego tekst.
         assert_eq!(merged[0]["doc_id"], "d1");
@@ -807,7 +1448,7 @@ mod tests {
         let existing = vec![json!({"doc_id": "d", "chunk_index": 0, "text": "good", "score": 0.8})];
         let incoming =
             vec![json!({"doc_id": "d", "chunk_index": 0, "text": "worse", "score": 0.1})];
-        let merged = merge_accumulated(&existing, &incoming);
+        let merged = merge_accumulated(&existing, &incoming, DEFAULT_MAX_PASSAGES);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0]["score"].as_f64(), Some(0.8));
         assert_eq!(merged[0]["text"], "good");
@@ -815,19 +1456,19 @@ mod tests {
 
     #[test]
     fn merge_caps_total_at_max_accumulated() {
-        let incoming: Vec<Value> = (0..(MAX_ACCUMULATED + 10))
+        let incoming: Vec<Value> = (0..(DEFAULT_MAX_PASSAGES + 10))
             .map(|i| json!({"doc_id": "d", "chunk_index": i, "text": "t", "score": i as f64}))
             .collect();
-        let merged = merge_accumulated(&[], &incoming);
+        let merged = merge_accumulated(&[], &incoming, DEFAULT_MAX_PASSAGES);
         assert_eq!(
             merged.len(),
-            MAX_ACCUMULATED,
+            DEFAULT_MAX_PASSAGES,
             "cap całkowitej liczby pasaży"
         );
         // Top po score — najwyższy chunk_index (= najwyższy score) pierwszy.
         assert_eq!(
             merged[0]["chunk_index"].as_i64(),
-            Some((MAX_ACCUMULATED + 10 - 1) as i64)
+            Some((DEFAULT_MAX_PASSAGES + 10 - 1) as i64)
         );
     }
 
@@ -837,7 +1478,7 @@ mod tests {
             json!({"doc_id": "d", "chunk_index": 0, "score": 0.9}),
             json!({"doc_id": "d", "chunk_index": 1, "text": "ok", "score": 0.5}),
         ];
-        let merged = merge_accumulated(&[], &incoming);
+        let merged = merge_accumulated(&[], &incoming, DEFAULT_MAX_PASSAGES);
         assert_eq!(merged.len(), 1, "pasaż bez text pominięty");
         assert_eq!(merged[0]["text"], "ok");
     }
@@ -984,7 +1625,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            out.meta.get(META_HARNESS_DONE).and_then(|v| v.as_bool()),
+            out.meta.get(LOOP_SHOULD_EXIT_META).and_then(|v| v.as_bool()),
             Some(true)
         );
     }
@@ -997,7 +1638,11 @@ mod tests {
             .execute(&node("rag_judge"), &[input(env)], &stub_ctx())
             .await
             .unwrap();
-        assert!(out.meta.get(META_HARNESS_DONE).is_none(), "pętla trwa");
+        assert_eq!(
+            out.meta.get(LOOP_SHOULD_EXIT_META),
+            Some(&json!(false)),
+            "pętla trwa"
+        );
         assert_eq!(
             out.meta.get(META_CURRENT_QUERY).and_then(|v| v.as_str()),
             Some("dalej")
@@ -1005,17 +1650,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn judge_repeating_a_searched_query_ends_the_loop() {
+        let mut env = FlowEnvelope::empty();
+        env.meta
+            .insert(META_CURRENT_QUERY.into(), json!("Cennik  licencji"));
+        env.payload =
+            FlowValue::Text(r#"{"enough": false, "next_query": "cennik licencji"}"#.into());
+        let out = RagJudgeNodeAdapter::new()
+            .execute(&node("rag_judge"), &[input(env)], &stub_ctx())
+            .await
+            .unwrap();
+        assert_eq!(out.meta.get(LOOP_SHOULD_EXIT_META), Some(&json!(true)));
+
+        // A different sub-question still opens another round, and the query it
+        // replaces is remembered for the rounds after it.
+        let mut env = FlowEnvelope::empty();
+        env.meta
+            .insert(META_CURRENT_QUERY.into(), json!("cennik licencji"));
+        env.payload = FlowValue::Text(r#"{"enough": false, "next_query": "plany cenowe"}"#.into());
+        let out = RagJudgeNodeAdapter::new()
+            .execute(&node("rag_judge"), &[input(env)], &stub_ctx())
+            .await
+            .unwrap();
+        assert_eq!(out.meta.get(LOOP_SHOULD_EXIT_META), Some(&json!(false)));
+        assert_eq!(out.meta.get(META_CURRENT_QUERY), Some(&json!("plany cenowe")));
+        assert_eq!(
+            out.meta.get(META_ASKED_QUERIES),
+            Some(&json!(["cennik licencji"]))
+        );
+    }
+
+    #[tokio::test]
     async fn judge_caps_next_query_length() {
         // Sędzia (potencjalnie prompt-injected) zwraca olbrzymie pod-pytanie —
-        // adapter przycina je do MAX_NEXT_QUERY_CHARS przed zapisem do meta.
-        let long = "a".repeat(MAX_NEXT_QUERY_CHARS + 500);
+        // adapter przycina je do DEFAULT_MAX_NEXT_QUERY_CHARS przed zapisem do meta.
+        let long = "a".repeat(DEFAULT_MAX_NEXT_QUERY_CHARS + 500);
         let mut env = FlowEnvelope::empty();
         env.payload = FlowValue::Text(json!({"enough": false, "next_query": long}).to_string());
         let out = RagJudgeNodeAdapter::new()
             .execute(&node("rag_judge"), &[input(env)], &stub_ctx())
             .await
             .unwrap();
-        assert!(out.meta.get(META_HARNESS_DONE).is_none(), "pętla trwa");
+        assert_eq!(
+            out.meta.get(LOOP_SHOULD_EXIT_META),
+            Some(&json!(false)),
+            "pętla trwa"
+        );
         let next = out
             .meta
             .get(META_CURRENT_QUERY)
@@ -1023,7 +1703,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             next.chars().count(),
-            MAX_NEXT_QUERY_CHARS,
+            DEFAULT_MAX_NEXT_QUERY_CHARS,
             "next_query przycięty do twardego capa"
         );
     }
@@ -1039,7 +1719,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            out.meta.get(META_HARNESS_DONE).and_then(|v| v.as_bool()),
+            out.meta.get(LOOP_SHOULD_EXIT_META).and_then(|v| v.as_bool()),
             Some(true),
             "pusty next_query → harness_done"
         );
@@ -1144,7 +1824,7 @@ mod tests {
             .await
             .unwrap();
         assert!(out.meta.contains_key(META_OVERVIEW_FOCUS));
-        assert!(!out.meta.contains_key(META_HARNESS_DONE));
+        assert_eq!(out.meta.get(LOOP_SHOULD_EXIT_META), Some(&json!(false)));
 
         // After the overview ran, asking again ends the loop instead of repeating it.
         let mut again = FlowEnvelope::empty();
@@ -1156,7 +1836,7 @@ mod tests {
             .execute(&node("rag_judge"), &[input(again)], &stub_ctx())
             .await
             .unwrap();
-        assert_eq!(out.meta.get(META_HARNESS_DONE), Some(&Value::Bool(true)));
+        assert_eq!(out.meta.get(LOOP_SHOULD_EXIT_META), Some(&Value::Bool(true)));
     }
 
     #[tokio::test]
@@ -1179,7 +1859,7 @@ mod tests {
 
     // --- walidacja flow JSON (R1-R10) --------------------------------------
 
-    /// Oba flow RAG (outer query + body retrieval_round) muszą przejść pełną
+    /// Flow wyszukiwania RAG musi przejść pełną
     /// walidację R1–R10 z rejestrem wszystkich adapterów (w tym nowych węzłów
     /// multi-hop). To strażnik kontraktu: flow nie wejdzie do produkcji
     /// (register_engine_flows woła tę samą `validate`), jeśli kształt jest zły.
@@ -1199,12 +1879,6 @@ mod tests {
     }
 
     #[test]
-    fn body_retrieval_round_flow_validates() {
-        let json = include_str!("../../../flows/rag/retrieval_round.flow.json");
-        validate_flow_json(json).expect("body retrieval_round.flow.json musi przejść R1-R10");
-    }
-
-    #[test]
     fn ingest_flow_validates() {
         let json = include_str!("../../../flows/rag/ingest.flow.json");
         validate_flow_json(json).expect("ingest.flow.json musi przejść R1-R10");
@@ -1217,41 +1891,32 @@ mod tests {
     /// `body_flow_engine_id` byłby tu błędem: składa nazwę `{addon}:{local}` i
     /// wymaga `ctx.addon_id`, więc dla wołającego spoza addona (projekt) nigdy by
     /// się nie rozwiązał.
+    /// The search loop is an inline region: its verdict block ends it, and
+    /// the round budget sits on the region's first block where the builder
+    /// shows it.
     #[test]
-    fn outer_flow_loop_config_is_capped_multihop() {
+    fn search_loop_is_a_gated_region_with_a_capped_round_budget() {
         let json = include_str!("../../../flows/rag/query.flow.json");
         let def: crate::flow_engine::types::FlowDefinition = serde_json::from_str(json).unwrap();
-        let loop_node = def
+        assert!(def.nodes.iter().all(|n| n.node_type != "loop"));
+        assert!(def
             .nodes
             .iter()
-            .find(|n| n.node_type == "loop")
-            .expect("outer flow ma node loop");
-        assert!(
-            loop_node.config.get("body_flow_engine_id").is_none(),
-            "body_flow_engine_id wymaga tożsamości addona — flow platformowy jej nie ma"
-        );
-        assert_eq!(
-            loop_node
-                .config
-                .get("body_flow_id")
-                .and_then(|v| v.as_str()),
-            Some(crate::db::seed::RAG_RETRIEVAL_ROUND_FLOW_ID),
-            "loop wskazuje na zaseedowane ciało retrieval-round"
-        );
-        let max_iter = loop_node
+            .filter(|n| n.region.as_deref() == Some("retrieval"))
+            .any(|n| crate::flow_engine::cache::is_loop_gate(&n.node_type)));
+        let back = def
+            .edges
+            .iter()
+            .find(|e| e.kind.as_deref() == Some("loop_back"))
+            .expect("the region has a back edge");
+        let entry = def.nodes.iter().find(|n| n.id == back.to).unwrap();
+        assert_eq!(entry.node_type, "rag_query_seed");
+        let max_rounds = entry
             .config
-            .get("max_iterations")
+            .get("loop_max_iterations")
             .and_then(|v| v.as_u64())
-            .expect("loop ma max_iterations");
-        assert!(
-            max_iter >= 1 && max_iter <= 4,
-            "max_iterations capnięte do <=4: {max_iter}"
-        );
-        assert_eq!(
-            loop_node.config.get("until").and_then(|v| v.as_str()),
-            Some("has(meta.harness_done) && meta.harness_done == true"),
-            "until czyta sygnał harness_done sędziego"
-        );
+            .expect("the entry block carries the round budget");
+        assert!((1..=4).contains(&max_rounds), "round budget: {max_rounds}");
     }
 
     #[tokio::test]
@@ -1264,7 +1929,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            out.meta.get(META_HARNESS_DONE).and_then(|v| v.as_bool()),
+            out.meta.get(LOOP_SHOULD_EXIT_META).and_then(|v| v.as_bool()),
             Some(true)
         );
     }
@@ -1275,9 +1940,9 @@ mod tests {
             json!({"doc_id": "6d30", "chunk_index": 3, "text": "t", "path": "opis.docx"}),
             json!({"doc_id": "d2", "chunk_index": 1, "text": "u"}),
         ];
-        let text = build_context_text("q", &passages);
-        assert!(text.contains("[1] (plik=opis.docx chunk=3) t"));
-        assert!(text.contains("[2] (doc=d2 chunk=1) u"));
+        let text = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS);
+        assert!(text.contains("=== Fragment [F1] — plik: opis.docx ===\nt\n"));
+        assert!(text.contains("=== Fragment [F2] — plik: d2 ===\nu\n"));
     }
 
     #[test]
@@ -1285,9 +1950,121 @@ mod tests {
         let passages: Vec<Value> = (0..40)
             .map(|i| serde_json::json!({"doc_id": format!("d{i}"), "chunk_index": 0, "text": "x".repeat(2000)}))
             .collect();
-        let text = build_context_text("q", &passages);
-        assert!(text.chars().count() < MAX_CONTEXT_CHARS + 2200);
-        assert!(text.contains("(doc=d0 "));
-        assert!(!text.contains("(doc=d39 "));
+        let text = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS);
+        assert!(text.chars().count() < DEFAULT_MAX_CONTEXT_CHARS + 2200);
+        assert!(text.contains("plik: d0 ==="));
+        assert!(!text.contains("plik: d39 ==="));
+    }
+    #[test]
+    fn a_rejected_answer_is_read_from_the_verifiers_reply() {
+        assert_eq!(parse_answer_verdict(r#"{"errors": []}"#), None);
+        assert_eq!(
+            parse_answer_verdict(
+                "```json\n{\"errors\": [\"F7 to inna ustawa.\", \"Brak kwoty w F2.\"], \"query\": \"skala 2021\"}\n```"
+            ),
+            Some(AnswerRejection {
+                reason: "F7 to inna ustawa. Brak kwoty w F2.".to_string(),
+                query: Some("skala 2021".to_string()),
+            })
+        );
+        assert_eq!(parse_answer_verdict("nie wiem"), None);
+        assert_eq!(parse_answer_verdict(r#"{"query": "brak pola"}"#), None);
+    }
+
+    #[tokio::test]
+    async fn the_verifier_is_given_the_answer_with_only_the_fragments_it_cites() {
+        let mut env = FlowEnvelope::empty();
+        env.payload = FlowValue::Text("Stawka wynosi 12% [F2].".into());
+        env.meta.insert(META_ORIGINAL_QUESTION.into(), json!("Jaka stawka?"));
+        env.meta.insert(
+            META_CITATIONS.into(),
+            json!([
+                {"doc_id": "a", "chunk_index": 0, "path": "a.pdf", "text": "nie na temat"},
+                {"doc_id": "b", "chunk_index": 1, "path": "b.pdf", "text": "Podatek wynosi 12%."},
+            ]),
+        );
+        let mut check = node("rag_answer_check");
+        check.config = json!({"rejected_notice": "Odrzucono: {reason}"});
+        let seeded = RagAnswerCheckNodeAdapter::new()
+            .execute(&check, &[input(env)], &stub_ctx())
+            .await
+            .unwrap();
+        let text = seeded.payload.as_text().unwrap().to_string();
+        assert!(text.contains("Pytanie: Jaka stawka?") && text.contains("Stawka wynosi 12% [F2]."));
+        assert!(text.contains("=== Fragment [F2] — plik: b.pdf ===\nPodatek wynosi 12%."));
+        assert!(!text.contains("nie na temat"));
+
+        let mut replied = seeded;
+        replied.payload = FlowValue::Text(r#"{"errors": ["zły dokument"]}"#.into());
+        let judged = RagAnswerVerdictNodeAdapter::new()
+            .execute(&node("rag_answer_verdict"), &[input(replied)], &stub_ctx())
+            .await
+            .unwrap();
+        assert_eq!(
+            judged.meta.get(META_ANSWER_REJECTED).and_then(|v| v.as_str()),
+            Some("Odrzucono: zły dokument")
+        );
+        // Nothing to look up was named, so the repair round asks the question again.
+        assert_eq!(
+            judged.meta.get(META_CURRENT_QUERY).and_then(|v| v.as_str()),
+            Some("Jaka stawka?")
+        );
+
+        // The second answer passes the same block: it becomes the stored
+        // answer and starts with no verdict against it.
+        let mut second = judged;
+        second.payload = FlowValue::Text("Stawka wynosi 12% [F2].".into());
+        let rechecked = RagAnswerCheckNodeAdapter::new()
+            .execute(&check, &[input(second)], &stub_ctx())
+            .await
+            .unwrap();
+        assert_eq!(
+            rechecked.meta.get(META_ANSWER_REPAIRED).and_then(|v| v.as_str()),
+            Some("Stawka wynosi 12% [F2].")
+        );
+        assert!(!rechecked.meta.contains_key(META_ANSWER_REJECTED));
+    }
+
+    #[test]
+    fn a_plan_is_read_and_an_unreadable_one_plans_nothing() {
+        assert_eq!(
+            parse_plan(r#"{"overview": true, "queries": ["stawka podatku liniowego", " "]}"#),
+            (true, vec!["stawka podatku liniowego".to_string()])
+        );
+        assert_eq!(parse_plan("nie wiem"), (false, Vec::new()));
+    }
+
+    #[tokio::test]
+    async fn planned_queries_are_searched_before_the_judge_may_end_the_loop() {
+        let mut ctx = stub_ctx();
+        let mut asked = FlowEnvelope::empty();
+        asked.payload = FlowValue::Text("Ile zapłacę podatku?".into());
+        ctx.initial_envelope = Arc::new(asked);
+        let mut plan = FlowEnvelope::empty();
+        plan.payload = FlowValue::Text(
+            r#"{"overview": false, "queries": ["ile zapłacę podatku", "stawka podatku liniowego", "składka zdrowotna"]}"#.into(),
+        );
+        let planned = RagPlanNodeAdapter::new()
+            .execute(&node("rag_plan"), &[input(plan)], &ctx)
+            .await
+            .unwrap();
+        // The first query only restates the question and is not searched again.
+        assert_eq!(planned.payload.as_text(), Some("Ile zapłacę podatku?"));
+        assert_eq!(planned_queries(&planned), vec!["stawka podatku liniowego", "składka zdrowotna"]);
+
+        let mut round = planned;
+        round.meta.insert(META_ORIGINAL_QUESTION.into(), json!("Ile zapłacę?"));
+        round.meta.insert(META_CURRENT_QUERY.into(), json!("Ile zapłacę?"));
+        round.payload = FlowValue::Text(r#"{"enough": true}"#.into());
+        let judged = RagJudgeNodeAdapter::new()
+            .execute(&node("rag_judge"), &[input(round)], &stub_ctx())
+            .await
+            .unwrap();
+        assert_eq!(
+            judged.meta.get(META_CURRENT_QUERY).and_then(|v| v.as_str()),
+            Some("stawka podatku liniowego")
+        );
+        assert_eq!(judged.meta.get(LOOP_SHOULD_EXIT_META), Some(&Value::Bool(false)));
+        assert_eq!(planned_queries(&judged), vec!["składka zdrowotna"]);
     }
 }

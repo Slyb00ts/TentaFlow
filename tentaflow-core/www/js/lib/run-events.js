@@ -17,8 +17,14 @@
 //                 tail lost — falls back to assistant_message | error,
 //     tool band   tool_call → tool_result paired by call_id (never by tool
 //                 name — two concurrent calls to one tool must not cross),
-//     step band   step_start → step_end,
+//     step band   step_start → step_end paired by the block (node id), so two
+//                 blocks of one type running side by side keep their own
+//                 spans. Steps that overlap in time — a block and the
+//                 steps that ran inside it, or parallel branches — get
+//                 separate rows,
 //     turn        turn_start → turn_end, drawn as a boundary by the widget.
+//                 A row after a turn_end belongs to no turn: each stretch of a
+//                 run (before, inside and after its turns) is a `segment`.
 //   An opener with no closer among the loaded rows keeps `duration: null`, so
 //   the widget draws a start marker instead of a bar. No end is ever guessed,
 //   substituted with "now", or dropped.
@@ -70,6 +76,7 @@ export function normalizeRow(raw) {
     payloadJson,
     // Filled by deriveTimeline().
     turn: null,
+    segment: 0,
     bandId: null,
     durationMs: null,
   };
@@ -105,7 +112,9 @@ export function rowName(row) {
       return p.name ?? row.callId ?? '';
     case 'step_start':
     case 'step_end':
-      return p.step ?? '';
+    case 'error':
+      // The block as the flow names it; its type is in the detail column.
+      return row.nodeId ?? p.step ?? '';
     default:
       return '';
   }
@@ -201,6 +210,7 @@ export function rowDetail(row) {
 function newBand(row, lane, name) {
   return {
     id: row.key,
+    run: row.runId,
     seq: row.seq,
     start: row.atMs,
     duration: null,
@@ -215,6 +225,7 @@ function newBand(row, lane, name) {
     ttft: null,
     error: false,
     status: null,
+    row: 0,
   };
 }
 
@@ -239,9 +250,11 @@ export function deriveTimeline(rows) {
     runRows.sort((a, b) => a.seq - b.seq);
     let turn = null;
     let turnStart = null;
+    let segment = 0;
     let request = null;
     const openTools = new Map();
     const openSteps = new Map();
+    const stepBands = [];
     // The closing rule is decided per run, before the walk: a run that has a
     // request_finished row is closed by it alone.
     const finishClosesRequest = runRows.some((r) => r.kind === 'request_finished');
@@ -251,14 +264,16 @@ export function deriveTimeline(rows) {
       if (row.kind === 'turn_start') {
         turn = p.turn ?? null;
         turnStart = row;
+        segment += 1;
       }
       row.turn = turn;
+      row.segment = segment;
 
       switch (row.kind) {
         case 'request_started': {
           // A previous request with no closer stays in flight on purpose: the
           // log has no end for it and the next request does not supply one.
-          const band = newBand(row, 'model', p.model ?? t('unknown_model'));
+          const band = newBand(row, 'model', p.model ?? row.flowName ?? t('unknown_model'));
           records.push(band);
           request = band;
           row.bandId = band.id;
@@ -307,20 +322,23 @@ export function deriveTimeline(rows) {
           break;
         }
         case 'step_start': {
-          const band = newBand(row, 'messages', p.step ?? t('unknown_step'));
+          const band = newBand(row, 'messages', row.nodeId ?? p.step ?? t('unknown_step'));
           records.push(band);
+          stepBands.push(band);
           row.bandId = band.id;
-          if (p.step) openSteps.set(p.step, band);
+          const stepKey = row.nodeId ?? p.step;
+          if (stepKey) openSteps.set(stepKey, band);
           break;
         }
         case 'step_end': {
-          const band = p.step ? openSteps.get(p.step) : null;
+          const stepKey = row.nodeId ?? p.step;
+          const band = stepKey ? openSteps.get(stepKey) : null;
           if (band) {
             band.duration = row.atMs - band.start;
             band.error = p.status === 'error' || p.status === 'failed';
             row.bandId = band.id;
             row.durationMs = band.duration;
-            openSteps.delete(p.step);
+            openSteps.delete(stepKey);
           }
           break;
         }
@@ -328,6 +346,10 @@ export function deriveTimeline(rows) {
           if (turnStart && turnStart.turn === (p.turn ?? null)) {
             row.durationMs = row.atMs - turnStart.atMs;
           }
+          // What follows is outside the turn: its own stretch of the run.
+          turn = null;
+          turnStart = null;
+          segment += 1;
           break;
         }
         case 'request_finished': {
@@ -363,6 +385,18 @@ export function deriveTimeline(rows) {
         default:
           break;
       }
+    }
+
+    // A step takes the first row that is free when it starts, so a block
+    // sits above the steps that ran inside it and parallel branches sit on
+    // rows of their own. An open step keeps its row for good.
+    const rowEnds = [];
+    for (const band of stepBands) {
+      const end = band.duration === null ? Infinity : band.start + band.duration;
+      let placed = rowEnds.findIndex((last) => last <= band.start && last < end);
+      if (placed < 0) placed = rowEnds.length;
+      rowEnds[placed] = end;
+      band.row = placed;
     }
   }
 

@@ -846,6 +846,23 @@ impl NamespaceManager {
         Ok(entry.value().clone())
     }
 
+    /// Whether the namespace stores sparse vectors beside the dense ones;
+    /// `None` when it does not exist yet. Fixed at creation — a collection
+    /// cannot gain the sparse field later.
+    pub fn stores_sparse(
+        &self,
+        org_id: &str,
+        addon_id: &str,
+        namespace: &str,
+    ) -> Result<Option<bool>> {
+        validate_org_id(org_id)?;
+        validate_addon_id(addon_id)?;
+        validate_namespace_name(namespace)?;
+        Ok(self
+            .load_row(org_id, addon_id, namespace)?
+            .map(|(_, _, _, _, sparse)| sparse))
+    }
+
     /// Metadata schema recorded for the namespace (`fields_json`), the columns
     /// its collection actually has.
     pub fn declared_fields(
@@ -1398,6 +1415,7 @@ mod tests {
             "ps-p1",
             "passages",
             &[1.0, 0.0, 0.0, 0.0],
+            None,
             5,
             None,
             &["text".to_string(), "collection_id".to_string()],

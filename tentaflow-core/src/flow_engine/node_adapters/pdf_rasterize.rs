@@ -64,11 +64,23 @@ impl PdfRasterizeNodeAdapter {
     /// Skan/obraz daje ~0 znaków/stronę → `false` → ścieżka rasteryzacja+vision.
     /// PDF z osadzonym tekstem → `true` → ekstrakcja tekstu (sekundy zamiast
     /// minut, bo pomijamy model vision strona-po-stronie).
-    fn has_text_layer(text: &PdfTextResult) -> bool {
+    fn has_text_layer(text: &PdfTextResult, min_chars_per_page: usize) -> bool {
         if text.page_count == 0 {
             return false;
         }
-        text.total_chars / text.page_count >= MIN_TEXT_LAYER_CHARS_PER_PAGE
+        text.total_chars / text.page_count >= min_chars_per_page
+    }
+
+    /// Average characters per page from which a PDF counts as having a text
+    /// layer (block setting `min_text_chars_per_page`).
+    fn min_text_chars_per_page(node: &FlowNode) -> usize {
+        super::setting_usize(
+            node,
+            "min_text_chars_per_page",
+            MIN_TEXT_LAYER_CHARS_PER_PAGE,
+            1,
+            100_000,
+        )
     }
 }
 
@@ -148,7 +160,7 @@ impl NodeAdapter for PdfRasterizeNodeAdapter {
                 .map_err(|e| anyhow!("pdf_rasterize: join ekstrakcji tekstu: {e}"))?
                 .map_err(|e| anyhow!("pdf_rasterize: ekstrakcja tekstu: {e}"))?;
 
-        if Self::has_text_layer(&text_result) {
+        if Self::has_text_layer(&text_result, Self::min_text_chars_per_page(node)) {
             let mut out = (**envelope).clone();
             out.payload = FlowValue::Text(text_result.markdown);
             out.meta

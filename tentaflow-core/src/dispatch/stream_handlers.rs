@@ -1942,23 +1942,17 @@ inventory::submit! {
 // ChatStreamEnd{message_id}. Dropping the subscription cancels the generation
 // (push failure fires the flow's cancel token — same contract as FlowInvoke).
 
-/// Chat model for a project turn: the project's 'chat' agent binding
-/// (`settings['agents']` in project.db) wins; an agent naming no model counts
-/// as no binding. `None` means the turn is REFUSED before dispatch — the shell's
-/// `rag-llm` fallback exists for the RAG addon (whose WASM bundle pins it as its
-/// own default), and letting a project chat drift into it would answer the owner
-/// on a platform model they never chose, with nothing in the UI saying so.
-fn project_chat_model(project_id: &str) -> Option<String> {
+/// What a project chat turn runs on: the project's search flow and the model
+/// its agents use when they name none. Both come from the project's settings
+/// (`rag_settings`); a project that set neither runs the factory search flow on
+/// the alias that flow falls back to.
+fn project_chat_target(project_id: &str) -> Option<(String, Option<String>)> {
+    use crate::project_studio::rag_settings::{self, RagFlowKind};
     let pool = crate::project_studio::project_db::open(project_id).ok()?;
-    let raw = crate::project_studio::repository::get_setting(&pool, "agents").ok()??;
-    let map: std::collections::HashMap<String, String> = serde_json::from_str(&raw).ok()?;
-    let agent_id = map.get("chat").filter(|s| !s.is_empty())?;
-    let (_name, model) = crate::project_studio::repository::resolve_agent_label(agent_id)?;
-    if model.is_empty() {
-        None
-    } else {
-        Some(model)
-    }
+    Some((
+        rag_settings::flow_id(&pool, RagFlowKind::Search),
+        rag_settings::project_model(&pool),
+    ))
 }
 
 /// Builds the envelope for ONE project chat turn. Everything here is an entry
@@ -1980,7 +1974,7 @@ fn project_chat_envelope(
     message: String,
     project_id: &str,
     session_id: &str,
-    answer_model: String,
+    project_model: Option<String>,
 ) -> crate::flow_engine::envelope::FlowEnvelope {
     use crate::flow_engine::envelope::{FlowEnvelope, FlowValue};
 
@@ -1994,16 +1988,16 @@ fn project_chat_envelope(
         "session_id".into(),
         serde_json::Value::String(session_id.to_string()),
     );
-    // The shell reads its answer model from a DEDICATED meta entry, not from
-    // `model`: routing seeds `model` with the flow's own published name when
-    // the addon asks it by name, and the answer node must never dispatch the
-    // shell to itself. Always stamped — the turn is refused before this point
-    // when the project binds no model, so the shell's fallback is unreachable
-    // from the project chat.
-    envelope.meta.insert(
-        crate::db::seed::RAG_ANSWER_MODEL_META.into(),
-        serde_json::Value::String(answer_model),
-    );
+    // The project model travels in a DEDICATED meta entry, not in `model`:
+    // routing seeds `model` with the flow's own published name, and an agent
+    // must never dispatch the flow to itself. Left out when the project names
+    // no model, so the flow's own alias fallback decides.
+    if let Some(model) = project_model {
+        envelope.meta.insert(
+            crate::db::seed::PROJECT_MODEL_META.into(),
+            serde_json::Value::String(model),
+        );
+    }
     // Terminal shape: the chat streams, so the shell's output node must not
     // rewrite the answer into the addon's `{answer, citations}` JSON. The
     // stamp belongs to the entry point (never to the model's content), same
@@ -2104,16 +2098,8 @@ fn project_studio_chat_stream_handler(
     };
     let caller_id = org.user_id.clone();
     let org_id = org.org_id.clone();
-    // Refuse BEFORE dispatch (and before persisting the turn): no binding means
-    // no model the owner picked, and the shell would otherwise answer on the
-    // addon's `rag-llm` fallback. Loud failure, not a plausible answer.
-    let Some(model) = project_chat_model(&project_id) else {
-        end_error(
-            &sub,
-            &chat_id,
-            "this project has no chat model configured: assign a chat agent in the project settings before starting a conversation"
-                .into(),
-        );
+    let Some((search_flow_id, project_model)) = project_chat_target(&project_id) else {
+        end_error(&sub, &chat_id, "project settings are unavailable".into());
         return;
     };
     let router = ctx.state.router.clone();
@@ -2165,7 +2151,7 @@ fn project_studio_chat_stream_handler(
         }
         let _ = crate::project_studio::repository::touch_chat(&project_id, &chat_id, &caller_id);
 
-        let mut envelope = project_chat_envelope(message, &project_id, &chat.session_id, model);
+        let mut envelope = project_chat_envelope(message, &project_id, &chat.session_id, project_model);
 
         // Cancel bound to the subscription: a dropped/unsubscribed client
         // aborts the flow (push failure below fires this token).
@@ -2202,7 +2188,7 @@ fn project_studio_chat_stream_handler(
 
         let dispatch = fd
             .dispatch_by_flow_id_streaming(
-                crate::db::seed::RAG_QUERY_FLOW_ID.to_string(),
+                search_flow_id,
                 envelope,
                 meta,
             )
@@ -2276,15 +2262,18 @@ fn project_studio_chat_stream_handler(
                 Err(_) => continue,
             }
         };
-        let (citations_json, flow_error) = match outcome {
+        let (given, unconfirmed_notice, question, rejected, repaired, flow_error) = match outcome {
             Ok(outcome) => {
-                let cites = outcome
-                    .final_envelope
-                    .meta
-                    .get("rag_citations")
-                    .and_then(|v| v.as_array().filter(|a| !a.is_empty()).map(|_| v.clone()))
-                    .map(|v| v.to_string());
-                (cites, outcome.error)
+                let meta = &outcome.final_envelope.meta;
+                let text = |key: &str| meta.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                (
+                    meta.get("rag_citations").cloned(),
+                    text(crate::project_studio::citations::UNCONFIRMED_NOTICE_META),
+                    text(crate::flow_engine::node_adapters::rag_multihop::META_ORIGINAL_QUESTION),
+                    text(crate::flow_engine::node_adapters::rag_multihop::META_ANSWER_REJECTED),
+                    text(crate::flow_engine::node_adapters::rag_multihop::META_ANSWER_REPAIRED),
+                    outcome.error,
+                )
             }
             // The outcome channel dropped — the flow died without reporting.
             // Don't persist the partial full_text as a successful reply.
@@ -2310,7 +2299,38 @@ fn project_studio_chat_stream_handler(
         // too the reply survives in the history.
         let db_persist = db.clone();
         let session_for_persist = chat.session_id.clone();
-        let assistant_text = full_text;
+        // Every footnote is checked against the fragments the model was given
+        // before the answer is stored; the stored sources are the cited ones.
+        // After a rejected answer the flow wrote a second one from fresh
+        // fragments; that one is what the reader keeps, not the streamed text.
+        let answer = if repaired.is_empty() { &full_text } else { &repaired };
+        let settled = crate::project_studio::citations::settle(answer, given.as_ref());
+        // A figure may come from any fragment the model was given or from the
+        // question itself; one that stands in neither was made up.
+        let mut sources: Vec<&str> = given
+            .as_ref()
+            .and_then(|v| v.as_array())
+            .map(|fragments| fragments.iter().filter_map(|f| f.get("text")?.as_str()).collect())
+            .unwrap_or_default();
+        sources.push(&question);
+        let settled =
+            crate::project_studio::citations::confirm_figures(settled, &unconfirmed_notice, &sources);
+        // The search flow's verifier read the answer against the fragments it
+        // cites and rejected it. The flow's notice decides what the reader gets:
+        // the answer under a warning (the notice quotes it, so its sources stay)
+        // or the reason alone.
+        const ANSWER_PLACEHOLDER: &str = "{answer}";
+        let settled = if rejected.is_empty() {
+            settled
+        } else {
+            crate::project_studio::citations::Settled {
+                citations: settled.citations.filter(|_| rejected.contains(ANSWER_PLACEHOLDER)),
+                text: rejected.replace(ANSWER_PLACEHOLDER, &settled.text),
+            }
+        };
+        let corrected = (settled.text != full_text).then(|| settled.text.clone());
+        let citations_json = settled.citations.map(|v| v.to_string());
+        let assistant_text = settled.text;
         let cites_for_persist = citations_json.clone();
         let persist_ctx = ctx.clone();
         let persist_project = project_id.clone();
@@ -2340,12 +2360,14 @@ fn project_studio_chat_stream_handler(
             end_error(&sub, &chat_id, "project chat access denied".into());
             return;
         }
-        if let Some(cites) = citations_json.as_deref() {
+        if citations_json.is_some() || corrected.is_some() {
+            // `text` carries the answer as stored when a footnote had to be
+            // corrected, so what the reader sees is what was saved.
             let chunk = ProjectStudioPayload::ChatStreamChunk {
                 chat_id: chat_id.clone(),
                 kind: "citations".into(),
-                text: String::new(),
-                citations_json: cites.to_string(),
+                text: corrected.unwrap_or_default(),
+                citations_json: citations_json.unwrap_or_default(),
             };
             if push_chunk_async(&sub, MessageBody::ProjectStudioBody(chunk))
                 .await
@@ -6692,148 +6714,18 @@ mod tests {
         }
     }
 
-    /// A project that binds no chat agent must FAIL the turn loudly instead of
-    /// answering. The shared retrieval shell keeps a `rag-llm` fallback because
-    /// that alias is the RAG addon's own default (its WASM bundle pins it), so
-    /// without this gate a project owner would get plausible answers from a
-    /// model they never chose, billed to the platform, with nothing in the UI
-    /// saying so. The refusal happens before dispatch — no flow runs, and the
-    /// end frame carries no assistant message id.
-    #[tokio::test]
-    async fn project_chat_refuses_a_project_with_no_chat_model() {
-        use super::super::subscription::SubscriptionRegistry;
-        use super::super::HandlerContext;
-        use crate::services::rbac::middleware::OrgContext;
-        use tentaflow_protocol::project_studio::ProjectStudioPayload;
-        use tentaflow_protocol::{MessageBody, SessionAuth};
-
-        let state = super::super::state::AppState::for_test();
-        // The stream guard goes through the app gate now — the test DB needs
-        // an enabled Projekty instance with the read default seeded.
-        super::super::app_gate::test_support::install_app(
-            &state,
-            "projekty",
-            &["project_studio.read"],
-        );
-
-        // Both Project Studio pools are process-wide `OnceLock`s, so this works
-        // on freshly minted ids and the directory must outlive the handle.
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let root = tmp.path().to_path_buf();
-        std::mem::forget(tmp);
-        let _ = crate::project_studio::db::init(&root.join("projects.db"));
-
-        let user_id = format!("u-{}", uuid::Uuid::new_v4());
-        let org_id = format!("org-{}", uuid::Uuid::new_v4());
-        let project_id = uuid::Uuid::new_v4().to_string();
-        let dir = root.join(&project_id);
-        std::fs::create_dir_all(&dir).expect("project dir");
-        crate::project_studio::repository::create_project(
-            &project_id,
-            &org_id,
-            &format!("chat gate {project_id}"),
-            "",
-            "blank",
-            r#"["knowledge","chat"]"#,
-            &user_id,
-            dir.to_str().expect("utf-8 project dir"),
-            "",
-            None, false, false, false,
-            &[],
-        )
-        .expect("create project");
-        let chat = crate::project_studio::repository::create_chat(&project_id, &user_id, "turn")
-            .expect("create chat");
-
-        // The project exists and is reachable — what it lacks is a chat binding.
-        assert!(
-            super::project_chat_model(&project_id).is_none(),
-            "fixture must have no chat agent binding"
-        );
-
-        let reg = SubscriptionRegistry::new();
-        let (sub, mut rx) = reg.create(
-            crate::dispatch::subscription::SubscriptionKey::new(0, 11),
-            None,
-        );
-        let h = find_stream_handler("ProjectStudioChatStreamRequest").unwrap();
-        let ctx = HandlerContext {
-            session: SessionAuth::UserSession {
-                user_id: [0x11u8; 16],
-                role: None,
-            },
-            correlation_id: 11,
-            connection_id: 0,
-            resume_secret: None,
-            state,
-            origin: crate::dispatch::RequestOrigin::Local,
-            org_context: Some(OrgContext {
-                user_id: user_id.clone(),
-                org_id: org_id.clone(),
-                role_id: "org_admin".into(),
-                permissions: ["project_studio.read".to_string()].into_iter().collect(),
-            }),
-        };
-        (h.handler_fn)(
-            MessageBody::ProjectStudioBody(ProjectStudioPayload::ChatStreamRequest {
-                project_id: project_id.clone(),
-                chat_id: chat.chat_id.clone(),
-                message: "will this answer?".into(),
-            }),
-            ctx,
-            sub,
-        );
-
-        match rx.recv().await.expect("terminal frame") {
-            SubscriptionEvent::End(Some(MessageBody::ProjectStudioBody(
-                ProjectStudioPayload::ChatStreamEnd {
-                    status,
-                    error,
-                    message_id,
-                    ..
-                },
-            ))) => {
-                assert_eq!(status, "error", "the turn must fail, not answer");
-                let msg = error.expect("a refusal must carry a message");
-                assert!(
-                    msg.contains("chat model"),
-                    "the owner must learn WHAT is missing, got: {msg}"
-                );
-                assert!(
-                    msg.contains("settings"),
-                    "the owner must learn WHERE to fix it, got: {msg}"
-                );
-                assert!(
-                    message_id.is_empty(),
-                    "a refused turn produces no assistant message"
-                );
-            }
-            other => panic!("expected a loud refusal, got {other:?}"),
-        }
-    }
-
-    /// The other half of the gate: a project that DOES bind a chat agent
-    /// resolves that agent's model, so the refusal above is about the missing
-    /// binding and not a blanket block on every project chat.
+    /// A project chat turn runs what the project's settings name: its search
+    /// flow and its model. A project that set neither runs the factory search
+    /// flow and stamps no model, leaving the choice to the flow's alias fallback.
     #[test]
-    fn project_chat_model_resolves_the_bound_agent() {
-        let _state = super::super::state::AppState::for_test();
+    fn project_chat_target_follows_the_project_settings() {
+        use crate::project_studio::rag_settings::{RagFlowKind, PROJECT_MODEL_SETTING};
+        let state = super::super::state::AppState::for_test();
 
         let tmp = tempfile::tempdir().expect("tempdir");
         let root = tmp.path().to_path_buf();
         std::mem::forget(tmp);
         let _ = crate::project_studio::db::init(&root.join("projects.db"));
-
-        let agent_id = uuid::Uuid::new_v4().to_string();
-        {
-            let core = crate::db::global_pool().expect("core pool");
-            let conn = core.write().expect("core write");
-            conn.execute(
-                "INSERT INTO agents (id, name, description, model) VALUES (?1, ?2, '', ?3)",
-                rusqlite::params![agent_id, "bound-agent", "team-llm"],
-            )
-            .expect("insert agent");
-        }
 
         let user_id = format!("u-{}", uuid::Uuid::new_v4());
         let org_id = format!("org-{}", uuid::Uuid::new_v4());
@@ -6843,7 +6735,7 @@ mod tests {
         crate::project_studio::repository::create_project(
             &project_id,
             &org_id,
-            &format!("bound {project_id}"),
+            &format!("target {project_id}"),
             "",
             "blank",
             r#"["knowledge","chat"]"#,
@@ -6854,18 +6746,43 @@ mod tests {
             &[],
         )
         .expect("create project");
-
-        let pool = crate::project_studio::project_db::open(&project_id).expect("project db");
-        crate::project_studio::repository::set_setting(
-            &pool,
-            "agents",
-            &format!(r#"{{"chat":"{agent_id}"}}"#),
-        )
-        .expect("bind chat agent");
 
         assert_eq!(
-            super::project_chat_model(&project_id).as_deref(),
-            Some("team-llm")
+            super::project_chat_target(&project_id),
+            Some((crate::db::seed::RAG_QUERY_FLOW_ID.to_string(), None))
+        );
+        let unstamped = super::project_chat_envelope("q".into(), &project_id, "s", None);
+        assert!(!unstamped.meta.contains_key(crate::db::seed::PROJECT_MODEL_META));
+
+        let pool = crate::project_studio::project_db::open(&project_id).expect("project db");
+        crate::project_studio::repository::set_setting(&pool, PROJECT_MODEL_SETTING, "team-llm")
+            .expect("set project model");
+        // Default Chat is an active chat flow, so a project may answer with it.
+        crate::project_studio::rag_settings::set_flow(
+            &state.db,
+            &pool,
+            RagFlowKind::Search,
+            crate::db::seed::DEFAULT_CHAT_FLOW_ID,
+        )
+        .expect("pick another search flow");
+        assert_eq!(
+            super::project_chat_target(&project_id),
+            Some((
+                crate::db::seed::DEFAULT_CHAT_FLOW_ID.to_string(),
+                Some("team-llm".to_string())
+            ))
+        );
+        // The ingest slot takes ingest flows only.
+        assert!(crate::project_studio::rag_settings::set_flow(
+            &state.db,
+            &pool,
+            RagFlowKind::Ingest,
+            crate::db::seed::DEFAULT_CHAT_FLOW_ID,
+        )
+        .is_err());
+        assert_eq!(
+            crate::project_studio::rag_settings::ingest_flow_model(&state.db, &pool).as_deref(),
+            Ok("core:rag-ingest")
         );
     }
 
@@ -6877,6 +6794,19 @@ mod tests {
     // from chat. Both directions are pinned on the REAL retrieval adapters
     // (`rag_graph_seed` -> `rag_graph_facts`), not on the meta key alone — the
     // key matters only through what those nodes then do.
+
+    /// The join `rag_accumulate` performs on the graph branch's report.
+    fn joined(
+        mut out: crate::flow_engine::envelope::FlowEnvelope,
+    ) -> crate::flow_engine::envelope::FlowEnvelope {
+        use crate::flow_engine::envelope::FlowValue;
+        use crate::flow_engine::node_adapters::rag_graphrag::{fuse_graph_round, META_GRAPH_ROUND};
+        let round = out.meta.get(META_GRAPH_ROUND).cloned();
+        let context = out.payload.as_text().unwrap_or_default().to_string();
+        let text = fuse_graph_round(&mut out, round.as_ref(), &context);
+        out.payload = FlowValue::Text(text);
+        out
+    }
 
     fn graph_node(node_type: &str) -> crate::flow_engine::types::FlowNode {
         crate::flow_engine::types::FlowNode {
@@ -6955,7 +6885,7 @@ mod tests {
             "gdzie pracowal Einstein".into(),
             &project_id,
             "sess-1",
-            "team-llm".into(),
+            Some("team-llm".into()),
         );
         // Read before the envelope is consumed: asserted at the END, so a pinned
         // stamp fails this test on the unreadable graph first and on the contract
@@ -6979,6 +6909,7 @@ mod tests {
             )
             .await
             .expect("rag_graph_facts");
+        let out = joined(out);
 
         let fused = out.payload.as_text().expect("text context");
         assert!(
@@ -7021,7 +6952,7 @@ mod tests {
             "gdzie pracowal Einstein".into(),
             &project_id,
             "sess-1",
-            "team-llm".into(),
+            Some("team-llm".into()),
         );
         let seeded = crate::flow_engine::node_adapters::RagGraphSeedNodeAdapter::new()
             .execute(
@@ -7048,6 +6979,13 @@ mod tests {
             .await
             .expect("a project without a graph must not fail the turn");
 
+        assert!(
+            out.meta
+                .contains_key(crate::flow_engine::node_adapters::rag_graphrag::META_GRAPH_ROUND),
+            "the facts node must have run and reported an empty round — a missing \
+             key would mean the hop was gated off before it ever looked"
+        );
+        let out = joined(out);
         assert_eq!(
             out.payload.as_text(),
             Some(VECTOR_CONTEXT),
@@ -7055,9 +6993,7 @@ mod tests {
         );
         assert_eq!(
             out.meta.get(META_GRAPH_FACTS).and_then(|v| v.as_str()),
-            Some(""),
-            "the facts node must have run and found nothing — a missing key would \
-             mean the hop was gated off before it ever looked"
+            Some("")
         );
     }
     #[tokio::test]

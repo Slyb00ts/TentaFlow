@@ -3062,6 +3062,7 @@ pub fn flow_factory_restore(
     }
     // The canonical graph still goes through R1-R8: a node adapter may have
     // disappeared from this build since the seed was written.
+    let factory_json = factory_json.as_ref();
     validate_flow_json_str(ctx, factory_json)?;
     let bindings = validate_bus_service_accounts(ctx, factory_json, active_flow_json(&existing))?;
 

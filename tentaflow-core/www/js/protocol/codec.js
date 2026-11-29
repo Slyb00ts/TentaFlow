@@ -7821,6 +7821,16 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
+  /** MessageBody::ProjectStudioBody(KnowledgeGraphRequest). payload: { projectId, limit? }. */
+  projectStudioKnowledgeGraphRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioKnowledgeGraphRequest(
+      String(payload.projectId ?? payload.project_id ?? ''),
+      Number(payload.limit ?? 500),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
   /** MessageBody::ProjectStudioBody(SourceFilesListRequest). payload: { projectId, sourceId, offset, limit, filter? }. */
   projectStudioSourceFilesListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -7947,7 +7957,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(SettingsSaveRequest) — partial save, absent fields untouched. payload: { projectId, name?, description?, agents?|agentsJson?, modules?, graphExtraction? }. `modules` replaces the enabled module set; `graphExtraction` is the knowledge-graph ingest toggle. */
+  /** MessageBody::ProjectStudioBody(SettingsSaveRequest) — partial save, absent fields untouched. payload: { projectId, name?, description?, agents?|agentsJson?, modules?, graphExtraction?, ingestFlowId?, searchFlowId?, projectModel? }. `modules` replaces the enabled module set; `graphExtraction` is the knowledge-graph ingest toggle. */
   projectStudioSettingsSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     let agentsJson;
@@ -7961,6 +7971,9 @@ export const encode = {
     const modulesJson = Array.isArray(payload.modules) ? JSON.stringify(payload.modules.map(String)) : undefined;
     // Tri-state: only a real boolean writes the toggle — `undefined` must stay
     // undefined so an unrelated save leaves the stored value alone.
+    // Same tri-state for the RAG choices: an empty string is a real value
+    // ("back to the factory flow"), only an absent field means "leave it".
+    const optionalString = (value) => (value == null ? undefined : String(value));
     const rawGraph = payload.graphExtraction ?? payload.graph_extraction;
     const graphExtraction = rawGraph == null ? undefined : Boolean(rawGraph);
     const body = requests.encodeProjectStudioSettingsSaveRequest(
@@ -7971,6 +7984,9 @@ export const encode = {
       agentsJson,
       modulesJson,
       graphExtraction,
+      optionalString(payload.ingestFlowId),
+      optionalString(payload.searchFlowId),
+      optionalString(payload.projectModel),
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },

@@ -543,13 +543,6 @@ async fn pause_dependents(
                 format!("Stop {} nieudany: {}", svc.engine_id, e),
             );
         }
-        // Wbudowany LLM nie jest zwalniany przez deploy::stop — model mmapuje
-        // pliki z katalogu modeli, więc zwalniamy jawnie.
-        if svc.deploy_method == DeployMethod::NativeEmbedded && svc.category == "llm" {
-            let mgr = crate::inference::shared_inference_manager();
-            let mut guard = mgr.write().await;
-            let _ = guard.unload_model().await;
-        }
         if let Ok(conn) = deps.db.write() {
             let _ = crate::services_repo::services::update_status(
                 &conn,

@@ -64,6 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let request = GenRequest {
         prompt: args.prompt.clone(),
         system_prompt: None,
+        chat: None,
         sampling: SamplingParams {
             temperature: args.temperature,
             top_p: 0.9,

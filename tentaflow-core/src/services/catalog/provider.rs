@@ -530,6 +530,26 @@ pub(crate) const MODALITY_CONTRIBUTING_NODE_TYPES: &[&str] = &[
 #[allow(dead_code)]
 pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     "trigger",
+    // Curates the graph `graph_extract` wrote; the payload passes through.
+    "graph_conflicts",
+    "graph_fact_vectors",
+    "flow_result",
+    // Steps of the RAG search loop: they select, order and assemble text the
+    // flow already carries and add no media of their own.
+    "rag_query_seed",
+    "rag_graph_seed",
+    "vector",
+    "reranker",
+    "rag_accumulate",
+    "rag_overview",
+    "rag_graph_facts",
+    "rag_judge",
+    "rag_finalize",
+    "rag_answer_check",
+    "rag_answer_verdict",
+    "rag_plan",
+    // Reports a BPMN activity's result; the payload passes through.
+    "activity_result",
     // Reactive entry: same passthrough modality role as `trigger` — it forwards
     // the seeded child-result envelope and declares no media constraint.
     "on_subagent_complete",

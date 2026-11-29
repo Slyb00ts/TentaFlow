@@ -48,13 +48,13 @@ use crate::flow_engine::node_adapters::{
     ConversationHistoryNodeAdapter, CriticGateNodeAdapter, DelegateCliNodeAdapter,
     DocumentMergeNodeAdapter, DocumentParseNodeAdapter, DocumentRouterNodeAdapter,
     EmbedChunksNodeAdapter, EmbeddingsNodeAdapter, ExcelExtractNodeAdapter, ExecCommandNodeAdapter,
-    GraphExtractNodeAdapter, GraphicElementsNodeAdapter, IntervalNodeAdapter, LlmNodeAdapter,
+    GraphConflictsNodeAdapter, GraphExtractNodeAdapter, GraphFactVectorsNodeAdapter, GraphicElementsNodeAdapter, IntervalNodeAdapter, LlmNodeAdapter,
     LoopNodeAdapter, MapNodeAdapter, MemoryNodeAdapter, OcrNodeAdapter, OcrPagesNodeAdapter,
     OnSubagentCompleteNodeAdapter, OutputNodeAdapter, PageDetectNodeAdapter,
     PageDetectPagesNodeAdapter, PatchReviewNodeAdapter, PdfRasterizeNodeAdapter,
     PersistTurnNodeAdapter, PiiFilterNodeAdapter, PlatformSwitchNodeAdapter,
     PptxExtractNodeAdapter, ProjectKnowledgeNodeAdapter, RagAccumulateNodeAdapter,
-    RagFinalizeNodeAdapter, RagGraphFactsNodeAdapter, RagGraphSeedNodeAdapter, RagJudgeNodeAdapter,
+    RagAnswerCheckNodeAdapter, RagAnswerVerdictNodeAdapter, RagFinalizeNodeAdapter, RagPlanNodeAdapter, RagGraphFactsNodeAdapter, RagGraphSeedNodeAdapter, RagJudgeNodeAdapter,
     RagOverviewNodeAdapter, RagQuerySeedNodeAdapter, RerankerNodeAdapter, SessionContextNodeAdapter, SpawnNodeAdapter,
     SpeakerContextNodeAdapter, StoreNodeAdapter, SttNodeAdapter, SubagentStatusNodeAdapter,
     SubflowNodeAdapter, TableStructureNodeAdapter, TaskGateNodeAdapter, TextExtractNodeAdapter,
@@ -2611,6 +2611,9 @@ fn build_registry(
         Arc::new(RagJudgeNodeAdapter::new()),
         Arc::new(RagOverviewNodeAdapter::new()),
         Arc::new(RagFinalizeNodeAdapter::new()),
+        Arc::new(RagAnswerCheckNodeAdapter::new()),
+        Arc::new(RagAnswerVerdictNodeAdapter::new()),
+        Arc::new(RagPlanNodeAdapter::new()),
         // RAG E3.2 — hop grafowy (GraphRAG): identyfikacja encji zapytania ->
         // seedy PPR, oraz PPR/neighbors -> fakty grafowe fuzowane z pasazami.
         // Best-effort: bez feature `graph` / bez encji w grafie -> pass-through.
@@ -2685,6 +2688,10 @@ fn build_registry(
         // adapter validation on a default-features build too, and the node
         // degrades to a passthrough there instead of failing to resolve.
         Arc::new(GraphExtractNodeAdapter::new()),
+        // Same rule as `graph_extract`, which it follows in the ingest flow.
+        Arc::new(crate::flow_engine::node_adapters::FlowResultNodeAdapter::new()),
+        Arc::new(GraphConflictsNodeAdapter::new()),
+        Arc::new(GraphFactVectorsNodeAdapter::new()),
     ];
     for a in arcs {
         r.register(a);
@@ -3312,6 +3319,9 @@ mod tests {
             // Registered without the `graph` feature as well — the seeded RAG
             // ingest flow names it, so its adapter must resolve in every build.
             "graph_extract",
+            "graph_conflicts",
+            "graph_fact_vectors",
+            "flow_result",
             // Code Studio (§16.4).
             "workspace_context",
             "patch_review",

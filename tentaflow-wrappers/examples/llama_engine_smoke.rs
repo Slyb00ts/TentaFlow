@@ -76,6 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let request = GenRequest {
             prompt,
             system_prompt: None,
+        chat: None,
             sampling: SamplingParams {
                 temperature: 0.7,
                 top_p: 0.9,
@@ -289,6 +290,7 @@ fn scenario_drop_mid(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let request = GenRequest {
         prompt: "Opisz krótko historię komputerów osobistych.".to_string(),
         system_prompt: None,
+        chat: None,
         sampling: SamplingParams::default(),
         max_tokens: 400,
         stop_sequences: vec!["</s>".to_string()],
@@ -332,6 +334,7 @@ fn scenario_silent_consumer(args: &Args) -> Result<(), Box<dyn std::error::Error
     let silent_request = GenRequest {
         prompt: "Wymień dziesięć języków programowania z krótkim opisem każdego.".to_string(),
         system_prompt: None,
+        chat: None,
         sampling: SamplingParams::default(),
         max_tokens: 600,
         stop_sequences: vec!["</s>".to_string()],
@@ -345,6 +348,7 @@ fn scenario_silent_consumer(args: &Args) -> Result<(), Box<dyn std::error::Error
         let request = GenRequest {
             prompt: "Napisz dwa zdania o językach programowania.".to_string(),
             system_prompt: None,
+        chat: None,
             sampling: SamplingParams::default(),
             max_tokens: 60,
             stop_sequences: vec!["</s>".to_string()],
@@ -425,6 +429,7 @@ fn scenario_queue_overflow(args: &Args) -> Result<(), Box<dyn std::error::Error>
             let request = GenRequest {
                 prompt,
                 system_prompt: None,
+        chat: None,
                 sampling: SamplingParams {
                     seed: 2000 + i as u32,
                     ..SamplingParams::default()

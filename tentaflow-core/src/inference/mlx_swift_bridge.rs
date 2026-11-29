@@ -26,17 +26,21 @@ use crate::inference::{
 /// Callback: zaladuj model z podanej sciezki. Zwraca 0=OK, <0=blad
 type LoadModelFn = extern "C" fn(model_path: *const c_char, context: *mut c_void) -> i32;
 
-/// Callback: wyladuj model
-type UnloadModelFn = extern "C" fn(context: *mut c_void);
+/// Callback: wyladuj model zaladowany z `model_path`; pozostale zostaja w pamieci
+type UnloadModelFn = extern "C" fn(model_path: *const c_char, context: *mut c_void);
 
-/// Callback: generuj tekst. prompt=C string, max_tokens, temperature, top_p.
+/// Callback: generuj tekst modelem zaladowanym z `model_path` (Swift trzyma ich
+/// kilka naraz). prompt=C string, max_tokens, temperature, top_p, repeat_penalty
+/// (multiplicative, 1.0 = off).
 /// Dla kazdego wygenerowanego tokena Swift wywoluje token_callback.
 /// Zwraca 0=OK, <0=blad
 type GenerateFn = extern "C" fn(
+    model_path: *const c_char,
     prompt: *const c_char,
     max_tokens: i32,
     temperature: f32,
     top_p: f32,
+    repeat_penalty: f32,
     max_context_tokens: i32,
     memory_budget_mb: i32,
     token_callback: TokenCallbackFn,
@@ -61,7 +65,7 @@ type TokenCallbackFn = extern "C" fn(
 );
 
 /// Callback: pobierz info o modelu (nazwa, backend, rozmiar). Zwraca JSON C string (caller musi zwolnic)
-type ModelInfoFn = extern "C" fn(context: *mut c_void) -> *mut c_char;
+type ModelInfoFn = extern "C" fn(model_path: *const c_char, context: *mut c_void) -> *mut c_char;
 
 /// Callback: policz embedding dla jednego tekstu. Zwraca bufor `f32` zaalokowany
 /// przez malloc (Rust zwalnia przez libc free) i zapisuje dlugosc do `out_len`.
@@ -350,7 +354,13 @@ extern "C" fn rust_token_callback(
 /// Silnik inferencji delegujacy do Swift MLX przez zarejestrowane callbacki.
 /// Kazde wywolanie FFI odbywa sie na dedykowanym watku (spawn_blocking)
 /// poniewaz Swift side moze blokowac.
+///
+/// One instance stands for ONE model. The Swift side is a single object that
+/// keeps every loaded model, keyed by its directory, so each call names the
+/// path this instance loaded.
 pub struct MlxSwiftEngine {
+    /// Directory of the model this instance loaded; `None` until a load succeeds.
+    loaded_path: std::sync::Mutex<Option<String>>,
     /// Cache model info z load_model — zeby model_info() nie traciło chat_template
     cached_info: std::sync::Mutex<Option<ModelInfo>>,
     /// What loading the current model added to the app's footprint: MLX's
@@ -363,10 +373,19 @@ pub struct MlxSwiftEngine {
 impl MlxSwiftEngine {
     pub fn new() -> Self {
         Self {
+            loaded_path: std::sync::Mutex::new(None),
             cached_info: std::sync::Mutex::new(None),
             #[cfg(target_os = "ios")]
             model_footprint_bytes: std::sync::Mutex::new(None),
         }
+    }
+
+    fn loaded_path(&self) -> Result<String> {
+        self.loaded_path
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+            .context("Swift MLX: silnik nie ma zaladowanego modelu")
     }
 
     /// MLX memory budget handed to Swift (MB, 0 = no cap).
@@ -434,8 +453,9 @@ impl InferenceEngine for MlxSwiftEngine {
         let footprint_before = crate::memory::process_memory().map(|m| m.footprint_bytes);
 
         // Wywolaj load_fn na dedykowanym watku — Swift moze blokowac
+        let load_path = path_str.clone();
         let result = tokio::task::spawn_blocking(move || {
-            let c_path = to_cstring(&path_str);
+            let c_path = to_cstring(&load_path);
             load_fn(c_path.as_ptr(), ctx.as_ptr())
         })
         .await
@@ -458,6 +478,7 @@ impl InferenceEngine for MlxSwiftEngine {
         if result < 0 {
             anyhow::bail!("Swift MLX: blad ladowania modelu (kod: {})", result);
         }
+        *self.loaded_path.lock().unwrap_or_else(|p| p.into_inner()) = Some(path_str);
 
         // Wykryj chat template z tokenizer_config.json (tak samo jak mlx.rs na macOS)
         let chat_template = crate::routing::chat_template::detect_chat_template(model_path);
@@ -498,9 +519,19 @@ impl InferenceEngine for MlxSwiftEngine {
         let callbacks = get_callbacks()?;
         let unload_fn = callbacks.unload_fn;
         let ctx = SendPtr::from_raw(callbacks.context);
+        let taken = self
+            .loaded_path
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        let Some(model_path) = taken else {
+            return Ok(());
+        };
+        *self.cached_info.lock().unwrap_or_else(|p| p.into_inner()) = None;
 
         tokio::task::spawn_blocking(move || {
-            unload_fn(ctx.as_ptr());
+            let c_path = to_cstring(&model_path);
+            unload_fn(c_path.as_ptr(), ctx.as_ptr());
         })
         .await
         .context("Blad watku wyladowania modelu")?;
@@ -525,7 +556,8 @@ impl InferenceEngine for MlxSwiftEngine {
 
         // Fallback — zapytaj Swift
         let callbacks = SWIFT_CALLBACKS.get()?;
-        let json_ptr = (callbacks.model_info_fn)(callbacks.context);
+        let c_path = to_cstring(&self.loaded_path().ok()?);
+        let json_ptr = (callbacks.model_info_fn)(c_path.as_ptr(), callbacks.context);
 
         if json_ptr.is_null() {
             return None;
@@ -546,11 +578,13 @@ impl InferenceEngine for MlxSwiftEngine {
         let callbacks = get_callbacks()?;
         let generate_fn = callbacks.generate_fn;
         let ctx = SendPtr::from_raw(callbacks.context);
+        let model_path = self.loaded_path()?;
 
         let prompt = params.prompt.clone();
         let max_tokens = params.max_tokens as i32;
         let temperature = params.temperature;
         let top_p = params.top_p;
+        let repeat_penalty = params.repeat_penalty;
         let max_context_tokens = params.max_context_tokens as i32;
         let memory_budget_mb = self.swift_memory_budget_mb(params.memory_budget_mb);
 
@@ -561,14 +595,17 @@ impl InferenceEngine for MlxSwiftEngine {
 
         // Wywolaj generate_fn na dedykowanym watku
         let gen_result = tokio::task::spawn_blocking(move || {
+            let c_path = to_cstring(&model_path);
             let c_prompt = to_cstring(&prompt);
             let tx_ptr = &tx as *const mpsc::Sender<StreamToken> as *mut c_void;
 
             let result = generate_fn(
+                c_path.as_ptr(),
                 c_prompt.as_ptr(),
                 max_tokens,
                 temperature,
                 top_p,
+                repeat_penalty,
                 max_context_tokens,
                 memory_budget_mb,
                 rust_token_callback,
@@ -663,11 +700,13 @@ impl InferenceEngine for MlxSwiftEngine {
         let callbacks = get_callbacks()?;
         let generate_fn = callbacks.generate_fn;
         let ctx = SendPtr::from_raw(callbacks.context);
+        let model_path = self.loaded_path()?;
 
         let prompt = params.prompt.clone();
         let max_tokens = params.max_tokens as i32;
         let temperature = params.temperature;
         let top_p = params.top_p;
+        let repeat_penalty = params.repeat_penalty;
         let max_context_tokens = params.max_context_tokens as i32;
         let memory_budget_mb = self.swift_memory_budget_mb(params.memory_budget_mb);
 
@@ -676,14 +715,17 @@ impl InferenceEngine for MlxSwiftEngine {
 
         // Uruchom generowanie na dedykowanym watku — tokeny beda streamowane przez kanal
         tokio::task::spawn_blocking(move || {
+            let c_path = to_cstring(&model_path);
             let c_prompt = to_cstring(&prompt);
             let tx_ptr = &tx as *const mpsc::Sender<StreamToken> as *mut c_void;
 
             let result = generate_fn(
+                c_path.as_ptr(),
                 c_prompt.as_ptr(),
                 max_tokens,
                 temperature,
                 top_p,
+                repeat_penalty,
                 max_context_tokens,
                 memory_budget_mb,
                 rust_token_callback,
@@ -720,45 +762,52 @@ impl InferenceEngine for MlxSwiftEngine {
     }
 
     async fn embeddings(&self, params: EmbeddingParams) -> Result<EmbeddingResult> {
-        let embed = SWIFT_EMBED.get().context(
-            "Swift MLX embed callback nie zostal zarejestrowany (stary libMLXBridge.dylib?)",
-        )?;
-        let callbacks = get_callbacks()?;
-        let embed_fn = embed.embed_fn;
-        let ctx = SendPtr::from_raw(callbacks.context);
-        let texts = params.texts.clone();
-
-        // Kazdy tekst liczony osobno na dedykowanym watku — Swift blokuje.
-        let embeddings = tokio::task::spawn_blocking(move || -> Result<Vec<Vec<f32>>> {
-            let mut out = Vec::with_capacity(texts.len());
-            for t in &texts {
-                let c_text = to_cstring(t);
-                let mut len: i32 = 0;
-                let ptr = embed_fn(c_text.as_ptr(), &mut len as *mut i32, ctx.as_ptr());
-                if ptr.is_null() || len <= 0 {
-                    anyhow::bail!("Swift MLX: embed zwrocil pusty wynik");
-                }
-                // SAFETY: Swift zaalokowal `len` floatow przez malloc; kopiujemy
-                // i zwalniamy przez libc free (ten sam alokator).
-                let slice = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
-                let vec = slice.to_vec();
-                unsafe {
-                    libc_free(ptr as *mut c_void);
-                }
-                out.push(vec);
-            }
-            Ok(out)
-        })
-        .await
-        .context("Blad watku embeddingow")??;
-
-        let dimensions = embeddings.first().map(|v| v.len()).unwrap_or(0);
-        Ok(EmbeddingResult {
-            embeddings,
-            dimensions,
-            prompt_tokens: None,
-        })
+        embeddings(params).await
     }
+}
+
+/// Embeds `params.texts` with the model in the bridge's embedder slot (loaded
+/// by `load_embedder_model`, or by a model directory carrying `1_Pooling`).
+/// The slot is separate from every LLM, so it needs no engine instance.
+pub async fn embeddings(params: EmbeddingParams) -> Result<EmbeddingResult> {
+    let embed = SWIFT_EMBED.get().context(
+        "Swift MLX embed callback nie zostal zarejestrowany (stary libMLXBridge.dylib?)",
+    )?;
+    let callbacks = get_callbacks()?;
+    let embed_fn = embed.embed_fn;
+    let ctx = SendPtr::from_raw(callbacks.context);
+    let texts = params.texts.clone();
+
+    // Kazdy tekst liczony osobno na dedykowanym watku — Swift blokuje.
+    let embeddings = tokio::task::spawn_blocking(move || -> Result<Vec<Vec<f32>>> {
+        let mut out = Vec::with_capacity(texts.len());
+        for t in &texts {
+            let c_text = to_cstring(t);
+            let mut len: i32 = 0;
+            let ptr = embed_fn(c_text.as_ptr(), &mut len as *mut i32, ctx.as_ptr());
+            if ptr.is_null() || len <= 0 {
+                anyhow::bail!("Swift MLX: embed zwrocil pusty wynik");
+            }
+            // SAFETY: Swift zaalokowal `len` floatow przez malloc; kopiujemy
+            // i zwalniamy przez libc free (ten sam alokator).
+            let slice = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+            let vec = slice.to_vec();
+            unsafe {
+                libc_free(ptr as *mut c_void);
+            }
+            out.push(vec);
+        }
+        Ok(out)
+    })
+    .await
+    .context("Blad watku embeddingow")??;
+
+    let dimensions = embeddings.first().map(|v| v.len()).unwrap_or(0);
+    Ok(EmbeddingResult {
+        embeddings,
+        dimensions,
+        prompt_tokens: None,
+    })
 }
 
 // =============================================================================

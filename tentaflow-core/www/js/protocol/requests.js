@@ -531,6 +531,7 @@ export const requests = {
   encodeProjectStudioSourceReingestRequest: (projectId, sourceId, fileId) => encode('ProjectStudioBody', 'SourceReingestRequest', { project_id: projectId, source_id: sourceId, file_id: fileId }),
   encodeProjectStudioIngestCancelRequest: (projectId, jobId) => encode('ProjectStudioBody', 'IngestCancelRequest', { project_id: projectId, job_id: jobId }),
   encodeProjectStudioIngestStatusRequest: (projectId, jobId) => encode('ProjectStudioBody', 'IngestStatusRequest', { project_id: projectId, job_id: jobId }),
+  encodeProjectStudioKnowledgeGraphRequest: (projectId, limit) => encode('ProjectStudioBody', 'KnowledgeGraphRequest', { project_id: projectId, limit }),
   encodeProjectStudioSourceFilesListRequest: (projectId, sourceId, offset, limit, filter) => encode('ProjectStudioBody', 'SourceFilesListRequest', { project_id: projectId, source_id: sourceId, offset, limit, filter }),
   encodeProjectStudioSourceFileDeleteRequest: (projectId, fileId) => encode('ProjectStudioBody', 'SourceFileDeleteRequest', { project_id: projectId, file_id: fileId }),
   encodeProjectStudioSourceFilePreviewRequest: (projectId, fileId, maxBytes) => encode('ProjectStudioBody', 'SourceFilePreviewRequest', { project_id: projectId, file_id: fileId, max_bytes: maxBytes }),
@@ -1190,7 +1191,7 @@ export const requests = {
     if (before !== null && !Number.isSafeInteger(before)) throw new Error(`invalid before_id: ${beforeId}`);
     return encode('ProjectStudioBody', 'ActivityListRequest', { project_id: projectId, before_id: before, limit });
   },
-  encodeProjectStudioSettingsSaveRequest: (projectId, name, description, keyPrefix, agentsJson, modulesJson, graphExtraction) => {
+  encodeProjectStudioSettingsSaveRequest: (projectId, name, description, keyPrefix, agentsJson, modulesJson, graphExtraction, ingestFlowId, searchFlowId, projectModel) => {
     const raw = modulesJson?.trim();
     return encode('ProjectStudioBody', 'SettingsSaveRequest', {
       project_id: projectId,
@@ -1200,6 +1201,9 @@ export const requests = {
       agents_json: agentsJson,
       modules: raw && raw !== 'null' ? parseJson(raw, 'modules_json') : null,
       graph_extraction: graphExtraction,
+      ingest_flow_id: ingestFlowId,
+      search_flow_id: searchFlowId,
+      project_model: projectModel,
     });
   },
   encodeProcessRequest: (variant, fieldsJson) => encodeJson('ProcessBody', variant, fieldsJson),

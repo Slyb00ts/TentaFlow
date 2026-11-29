@@ -139,10 +139,23 @@ impl Default for SamplingParams {
     }
 }
 
+/// A conversation for the model's own chat template to render.
+#[derive(Debug, Clone)]
+pub struct ChatPrompt {
+    /// (role, content) turns in order.
+    pub messages: Vec<(String, String)>,
+    pub enable_thinking: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct GenRequest {
     pub prompt: String,
     pub system_prompt: Option<String>,
+    /// When set and the GGUF carries a chat template, the engine renders this
+    /// conversation with it instead of using `prompt`: a hand-built prompt
+    /// cannot know the turn markers of every model family. `prompt` remains
+    /// what a template-less GGUF and plain completion callers get.
+    pub chat: Option<ChatPrompt>,
     pub sampling: SamplingParams,
     pub max_tokens: u32,
     pub stop_sequences: Vec<String>,
@@ -1477,12 +1490,29 @@ fn start_job(
     inflight: &std::sync::atomic::AtomicUsize,
 ) {
     let SlotJob { request, mut sink } = job;
-    let full_prompt = match &request.system_prompt {
-        Some(system) if !system.is_empty() => format!("{system}\n\n{}", request.prompt),
-        _ => request.prompt.clone(),
+    let rendered = match &request.chat {
+        Some(chat) => match crate::llama::render_chat(model, &chat.messages, chat.enable_thinking) {
+            Ok(rendered) => rendered,
+            Err(e) => {
+                reject_job(&mut sink, inflight, FinishReason::Error(e.to_string()));
+                return;
+            }
+        },
+        None => None,
+    };
+    // A rendered template spells its turn markers as special tokens, which
+    // must be parsed; a raw prompt is user text, where they must stay text.
+    let (full_prompt, parse_special) = match rendered {
+        Some(prompt) => (prompt, true),
+        None => match &request.system_prompt {
+            Some(system) if !system.is_empty() => {
+                (format!("{system}\n\n{}", request.prompt), false)
+            }
+            _ => (request.prompt.clone(), false),
+        },
     };
 
-    let tokens = match tokenize_with_model(model, &full_prompt, true, false) {
+    let tokens = match tokenize_with_model(model, &full_prompt, true, parse_special) {
         Ok(t) if !t.is_empty() => t,
         Ok(_) => {
             reject_job(&mut sink, inflight, FinishReason::Error("pusty prompt".into()));

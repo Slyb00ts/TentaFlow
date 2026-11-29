@@ -488,7 +488,7 @@
 			repositoryURL = "https://github.com/ml-explore/mlx-swift-lm";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 3.31.4;
+				minimumVersion = 3.32.3;
 			};
 		};
 		27B8404F2FCB3B5D009187A3 /* XCRemoteSwiftPackageReference "swift-huggingface" */ = {
@@ -512,7 +512,7 @@
 			repositoryURL = "https://github.com/PrismML-Eng/mlx-swift";
 			requirement = {
 				kind = revision;
-				revision = 9c3a80a4ce8be105540e378c2a703bfc9de57f25;
+				revision = 6ec1d330e67437561a7a8b426ff3e628bf4d15ec;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

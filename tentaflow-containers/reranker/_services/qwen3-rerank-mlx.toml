@@ -2,7 +2,7 @@
 # Plik: reranker/_services/qwen3-rerank-mlx.toml
 # Opis: Reranker Qwen3 (MLX) na Apple Silicon — python-bundle z serwerem
 #       /v1/rerank (server.py liczy score yes/no z modelu przez mlx-lm).
-#       Apache-2.0. mlx-lm laduje Qwen/Qwen3-Reranker-0.6B i konwertuje wagi do
+#       Apache-2.0. mlx-lm laduje Qwen/Qwen3-Reranker-0.6B albo 4B i konwertuje wagi do
 #       MLX w runtime. iOS nie jest wspierany (python-bundle dziala na macOS).
 # =============================================================================
 
@@ -32,3 +32,10 @@ id = "qwen3-reranker-0-6b-mlx"
 display_name = "Qwen3 Reranker 0.6B (MLX)"
 repo = "Qwen/Qwen3-Reranker-0.6B"
 recommended = true
+
+# Wyraznie trafniejszy na tekstach prawnych i tabelach niz 0.6B; server.py
+# kwantuje go przy ladowaniu do 4 bitow (ok. 3,5 GB pamieci).
+[[model_preset]]
+id = "qwen3-reranker-4b-mlx"
+display_name = "Qwen3 Reranker 4B (MLX, 4-bit)"
+repo = "Qwen/Qwen3-Reranker-4B"

@@ -387,9 +387,23 @@ impl NodeAdapter for RerankerNodeAdapter {
             candidates.truncate(MAX_CANDIDATES);
         }
 
+        // The first candidates of the search order stay in the result whatever
+        // the model scores them: a cross-encoder rates prose, and the fragment
+        // a question is about may be a table or a bare rate it rates low. With
+        // candidates to keep the model scores all of them, so the kept ones
+        // carry a real score too.
+        let keep_top = node
+            .config
+            .get("keep_top")
+            .and_then(|v| v.as_u64())
+            .map_or(0, |n| n as usize)
+            .min(candidates.len());
+
         // Cap top_n do liczby dostępnych kandydatów — backend nie powinien
         // zwrócić więcej wpisów niż dokumentów.
-        let effective_top_n = top_n.map(|n| n.min(candidates.len()) as u32);
+        let effective_top_n = top_n
+            .filter(|_| keep_top == 0)
+            .map(|n| n.min(candidates.len()) as u32);
 
         let documents: Vec<String> = candidates.iter().map(|c| c.text.clone()).collect();
         let req = RerankRequest {
@@ -428,7 +442,7 @@ impl NodeAdapter for RerankerNodeAdapter {
         // Mapuj index → kandydat (id+text). Dispatcher gwarantuje malejące
         // sortowanie, ale i tak sortujemy obronnie po score; index spoza
         // zakresu to błąd kontraktu backendu.
-        let mut ranked: Vec<(f32, &Candidate)> = Vec::with_capacity(response.results.len());
+        let mut ranked: Vec<(f32, usize, &Candidate)> = Vec::with_capacity(response.results.len());
         for r in &response.results {
             let cand = candidates.get(r.index).ok_or_else(|| {
                 anyhow!(
@@ -437,14 +451,22 @@ impl NodeAdapter for RerankerNodeAdapter {
                     candidates.len()
                 )
             })?;
-            ranked.push((r.score, cand));
+            ranked.push((r.score, r.index, cand));
         }
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
 
-        // Ucięcie do top_n na wypadek gdyby backend zignorował parametr.
+        // Ucięcie do top_n na wypadek gdyby backend zignorował parametr. The
+        // kept search leaders take the places of the lowest-scored entries.
         if let Some(n) = top_n {
-            ranked.truncate(n);
+            let (kept, rest): (Vec<_>, Vec<_>) =
+                ranked.into_iter().partition(|(_, index, _)| *index < keep_top);
+            let room = n.saturating_sub(kept.len());
+            ranked = kept.into_iter().chain(rest.into_iter().take(room)).collect();
+            ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+            ranked.truncate(n.max(keep_top));
         }
+        let ranked: Vec<(f32, &Candidate)> =
+            ranked.into_iter().map(|(score, _, cand)| (score, cand)).collect();
 
         let ranked_json: Vec<serde_json::Value> = ranked
             .iter()
@@ -602,6 +624,35 @@ mod tests {
             .collect();
         assert!(scores[0] >= scores[1] && scores[1] >= scores[2]);
         assert_eq!(ranked[2]["id"], "a");
+    }
+
+    #[tokio::test]
+    async fn the_search_leader_stays_though_the_model_scores_it_lowest() {
+        let env = payload(
+            "q",
+            json!([
+                {"id": "table", "text": "12%"},
+                {"id": "b", "text": "a much longer passage"},
+                {"id": "c", "text": "a mid passage"},
+                {"id": "d", "text": "short one"},
+            ]),
+        );
+        let mut ctx = stub_ctx();
+        ctx.reranker = Arc::new(LenReranker {
+            last_doc_count: Mutex::new(0),
+            last_top_n: Mutex::new(None),
+            last_flow_depth: Mutex::new(0),
+        });
+        let out = RerankerNodeAdapter::new()
+            .execute(&node(json!({"top_n": 2, "keep_top": 1})), &[input(env)], &ctx)
+            .await
+            .unwrap();
+        let ranked = match out.payload {
+            FlowValue::Json(v) => v.get("ranked").and_then(|r| r.as_array()).cloned().unwrap(),
+            other => panic!("expected Json, got {other:?}"),
+        };
+        let ids: Vec<&str> = ranked.iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["b", "table"]);
     }
 
     #[tokio::test]

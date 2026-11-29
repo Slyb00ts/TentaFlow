@@ -522,7 +522,7 @@ async fn execute_blocking_inner(
         error = Some("ACTIVITY_RESULT_NOT_PRODUCED: the result terminal did not complete".into());
         last_finish_reason = Some(FinishReason::Error);
     }
-    let final_envelope = pick_final_envelope(&outputs, &initial_arc);
+    let final_envelope = pick_final_envelope(&compiled, &outputs, &initial_arc);
     let aggregate_usage = aggregate_usage(&trace);
     let total_latency_ms = started.elapsed().as_millis() as i64;
     let finish_reason = last_finish_reason.unwrap_or(if error.is_some() {
@@ -728,6 +728,7 @@ async fn execute_direct_streaming_inner(
             progress,
             progress_scope,
             run_end,
+            post: None,
         },
     ));
 
@@ -979,6 +980,64 @@ fn spawn_unit(
     Ok(())
 }
 
+/// What a region that ran ahead of the stream producer hands back to the
+/// streaming pass: its final envelope and the one trace step that stands for
+/// the whole region, as on the blocking path.
+struct RegionStep {
+    envelope: FlowEnvelope,
+    trace: TraceStep,
+}
+
+/// Runs a loop region that sits BEFORE the flow's stream producer (a search
+/// loop feeding the block that streams the answer). The streaming pass walks
+/// positions one by one, and a region member's output is read from the region's
+/// entry slot, so running the members as plain nodes would hand each of them
+/// the entry's output instead of its predecessor's.
+async fn run_region_before_producer(
+    compiled: &Arc<CompiledFlow>,
+    adapters: &Arc<AdapterRegistry>,
+    ctx: &ExecutionContext,
+    region: &crate::flow_engine::cache::LoopRegion,
+    outputs: &[Option<Arc<FlowEnvelope>>],
+    active_ports: &[Option<HashSet<String>>],
+) -> Result<RegionStep> {
+    let entry_node = &compiled.definition.nodes[compiled.execution_order[region.entry_pos]];
+    let inputs = build_inputs(compiled, region.entry_pos, outputs, active_ports);
+    let seed: FlowEnvelope = inputs
+        .first()
+        .map(|i| (*i.envelope).clone())
+        .unwrap_or_else(|| (*ctx.initial_envelope).clone());
+    let started_at_ms = ctx.clock.now_ms();
+    let attempt = Instant::now();
+    emit_node_started(ctx, &entry_node.id, &entry_node.node_type);
+    let region_ctx = Arc::new(ctx.clone());
+    let envelope = run_loop_region(compiled, adapters, &region_ctx, region, seed)
+        .await
+        .map_err(|e| {
+            emit_node_failure_reason(ctx, &entry_node.id, &e);
+            emit_node_finished(
+                ctx,
+                &entry_node.id,
+                &TraceStatus::Error {
+                    message: e.to_string(),
+                },
+            );
+            e.context(format!("loop region '{}' failed", region.id))
+        })?;
+    emit_node_finished(ctx, &entry_node.id, &TraceStatus::Ok);
+    Ok(RegionStep {
+        envelope,
+        trace: TraceStep {
+            node_id: entry_node.id.clone(),
+            node_type: entry_node.node_type.clone(),
+            started_at_ms,
+            duration_ms: attempt.elapsed().as_millis() as u64,
+            status: TraceStatus::Ok,
+            usage: take_node_usage(ctx, &entry_node.id),
+        },
+    })
+}
+
 /// Runs an inline loop region: the region's internal sub-DAG executes
 /// repeatedly over ONE evolving envelope (conversation history accumulates in
 /// `context.messages` across iterations — this is the whole point) until a
@@ -1156,11 +1215,10 @@ async fn run_loop_region(
 }
 
 /// Runs the region's internal sub-DAG once over `seed`, returning the evolved
-/// envelope. The members are in topological order (entry first, back edge
-/// excluded), each non-output node has ≤1 internal input (R4), so a sequential
-/// topo pass building inputs from already-computed members is correct. The
-/// envelope threads through every member — conversation history accumulates in
-/// place — and the exit member's output is the iteration result.
+/// envelope. Members whose internal predecessors have all produced run
+/// together, so two branches leaving one member (a vector search beside a
+/// graph search) do not wait for each other; a chain degenerates to one
+/// member at a time. The exit member's output is the iteration result.
 async fn execute_subdag(
     compiled: &Arc<CompiledFlow>,
     adapters: &Arc<AdapterRegistry>,
@@ -1169,58 +1227,98 @@ async fn execute_subdag(
     seed: FlowEnvelope,
 ) -> Result<FlowEnvelope> {
     let member_set: HashSet<usize> = region.member_pos.iter().copied().collect();
-    // Per-member output for this single sub-DAG pass. The entry consumes the
-    // seed; every other member consumes its internal predecessor(s).
+    // Internal inputs of a member: edges from other members, loop_back excluded.
+    let internal_edges = |pos: usize| {
+        compiled.incoming_edges_per_pos[pos]
+            .iter()
+            .map(|&edge_idx| &compiled.definition.edges[edge_idx])
+            .filter(|edge| !edge.is_loop_back())
+            .filter_map(|edge| {
+                let from_pos = *compiled.run_idx_by_id.get(edge.from.as_str())?;
+                member_set.contains(&from_pos).then_some((edge, from_pos))
+            })
+            .collect::<Vec<_>>()
+    };
     let mut member_out: HashMap<usize, Arc<FlowEnvelope>> = HashMap::new();
     let seed_arc = Arc::new(seed);
 
-    for &pos in &region.member_pos {
-        let def_idx = compiled.execution_order[pos];
-        let node = &compiled.definition.nodes[def_idx];
-        let adapter = adapters.get(&node.node_type).ok_or_else(|| {
-            anyhow!(
-                "no adapter for node '{}' (type '{}')",
-                node.id,
-                node.node_type
-            )
-        })?;
-
-        // Internal inputs from predecessor members (loop_back excluded). The
-        // entry additionally takes the seed, which carries the accumulated
-        // conversation from the previous iteration.
-        let mut inputs: Vec<NodeInput> = Vec::new();
-        for &edge_idx in &compiled.incoming_edges_per_pos[pos] {
-            let edge = &compiled.definition.edges[edge_idx];
-            if edge.is_loop_back() {
-                continue;
-            }
-            let Some(&from_pos) = compiled.run_idx_by_id.get(edge.from.as_str()) else {
-                continue;
-            };
-            if !member_set.contains(&from_pos) {
-                continue;
-            }
-            if let Some(env) = member_out.get(&from_pos) {
+    let mut waiting: Vec<usize> = region.member_pos.clone();
+    while !waiting.is_empty() {
+        let (ready, rest): (Vec<usize>, Vec<usize>) = waiting.into_iter().partition(|&pos| {
+            internal_edges(pos)
+                .iter()
+                .all(|(_, from_pos)| member_out.contains_key(from_pos))
+        });
+        if ready.is_empty() {
+            return Err(anyhow!(
+                "loop region '{}': members wait on each other",
+                region.id
+            ));
+        }
+        let runs = ready.iter().map(|&pos| {
+            let node = &compiled.definition.nodes[compiled.execution_order[pos]];
+            // The entry additionally takes the seed, which carries the
+            // accumulated state from the previous iteration.
+            let mut inputs: Vec<NodeInput> = internal_edges(pos)
+                .into_iter()
+                .filter_map(|(edge, from_pos)| {
+                    Some(NodeInput {
+                        from_node_id: edge.from.clone(),
+                        from_port: edge.from_port.clone(),
+                        envelope: member_out.get(&from_pos)?.clone(),
+                    })
+                })
+                .collect();
+            if pos == region.entry_pos {
                 inputs.push(NodeInput {
-                    from_node_id: edge.from.clone(),
-                    from_port: edge.from_port.clone(),
-                    envelope: env.clone(),
+                    from_node_id: "__loop_region_seed__".to_string(),
+                    from_port: "full".to_string(),
+                    envelope: seed_arc.clone(),
                 });
             }
+            let seed_arc = &seed_arc;
+            async move {
+                let adapter = adapters.get(&node.node_type).ok_or_else(|| {
+                    anyhow!(
+                        "no adapter for node '{}' (type '{}')",
+                        node.id,
+                        node.node_type
+                    )
+                })?;
+                let inbound: &FlowEnvelope =
+                    io_mapping_inbound(&inputs).unwrap_or_else(|| seed_arc.as_ref());
+                // Every member reports its own start and end in every round,
+                // so the event log times each block and keeps what it was
+                // given and returned per round. The entry is the exception:
+                // its node id already names the step that spans the region.
+                let reported = pos != region.entry_pos;
+                if reported {
+                    emit_node_started(ctx, &node.id, &node.node_type);
+                }
+                let result =
+                    run_node_with_io_mapping(adapter.as_ref(), node, inbound, &inputs, ctx).await;
+                if reported {
+                    match &result {
+                        Ok(_) => emit_node_finished(ctx, &node.id, &TraceStatus::Ok),
+                        Err(e) => {
+                            emit_node_failure_reason(ctx, &node.id, e);
+                            emit_node_finished(
+                                ctx,
+                                &node.id,
+                                &TraceStatus::Error {
+                                    message: e.to_string(),
+                                },
+                            );
+                        }
+                    }
+                }
+                Ok::<_, anyhow::Error>((pos, result?))
+            }
+        });
+        for (pos, result) in futures::future::try_join_all(runs).await? {
+            member_out.insert(pos, Arc::new(result));
         }
-        if pos == region.entry_pos {
-            inputs.push(NodeInput {
-                from_node_id: "__loop_region_seed__".to_string(),
-                from_port: "full".to_string(),
-                envelope: seed_arc.clone(),
-            });
-        }
-
-        let inbound: &FlowEnvelope =
-            io_mapping_inbound(&inputs).unwrap_or_else(|| seed_arc.as_ref());
-        let result =
-            run_node_with_io_mapping(adapter.as_ref(), node, inbound, &inputs, ctx).await?;
-        member_out.insert(pos, Arc::new(result));
+        waiting = rest;
     }
 
     let exit_out = member_out
@@ -1957,6 +2055,23 @@ async fn execute_streaming_inner(
         }
         let def_idx = compiled.execution_order[run_idx];
         let node = &compiled.definition.nodes[def_idx];
+        if compiled.position_is_region_internal(run_idx) {
+            continue;
+        }
+        if let Some(region) = compiled.region_at_entry(run_idx) {
+            let step = run_region_before_producer(
+                &compiled,
+                &adapters,
+                &ctx,
+                region,
+                &outputs,
+                &active_by_pos,
+            )
+            .await?;
+            trace.push(step.trace);
+            outputs[run_idx] = Some(Arc::new(step.envelope));
+            continue;
+        }
         // Node ze wszystkimi krawędziami wejściowymi nieaktywnymi (np. gałąź
         // STT przy payloadzie Text) jest Skipped — nie wykonuje się, a jego
         // pusty zbiór aktywnych portów propaguje skip na następniki.
@@ -2069,7 +2184,7 @@ async fn execute_streaming_inner(
         .map(|i| i.envelope.clone())
         .unwrap_or_else(|| initial_arc.clone());
     let chain_run_idxs = compiled.streaming_chain_run_idxs(adapters.as_ref());
-    for chain_run_idx in chain_run_idxs {
+    for &chain_run_idx in &chain_run_idxs {
         let chain_def_idx = compiled.execution_order[chain_run_idx];
         let chain_node = &compiled.definition.nodes[chain_def_idx];
         let streaming = adapters
@@ -2124,6 +2239,15 @@ async fn execute_streaming_inner(
             progress,
             progress_scope,
             run_end,
+            post: Some(PostProducer {
+                compiled: compiled.clone(),
+                adapters: adapters.clone(),
+                ctx,
+                producer_run_idx,
+                chain: chain_run_idxs,
+                outputs,
+                active_by_pos,
+            }),
         },
     ));
 
@@ -2181,6 +2305,23 @@ async fn execute_streaming_region(
         }
         let def_idx = compiled.execution_order[run_idx];
         let node = &compiled.definition.nodes[def_idx];
+        if compiled.position_is_region_internal(run_idx) {
+            continue;
+        }
+        if let Some(region) = compiled.region_at_entry(run_idx) {
+            let step = run_region_before_producer(
+                &compiled,
+                &adapters,
+                &ctx,
+                region,
+                &outputs,
+                &active_by_pos,
+            )
+            .await?;
+            trace.push(step.trace);
+            outputs[run_idx] = Some(Arc::new(step.envelope));
+            continue;
+        }
         if !node_has_live_input(&compiled, run_idx, &outputs, &active_by_pos) {
             emit_node_started(&ctx, &node.id, &node.node_type);
             emit_node_finished(&ctx, &node.id, &TraceStatus::Skipped);
@@ -2436,82 +2577,17 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
     active_by_pos[producer_run_idx] =
         compute_active_ports(&compiled, adapters.as_ref(), producer_run_idx, &final_arc);
 
-    // Run every post-producer blocking node (positions after the region, that
-    // are not region-internal members and not the terminal `output` sink) over
-    // the accumulated turn. `persist_turn` is the node that matters here; it
-    // writes the durable turn delta. The `output` sink never runs as a node on
-    // the streaming path — the stream IS the output.
-    let n = compiled.execution_order.len();
-    let mut post_error: Option<String> = None;
-    for run_idx in (producer_run_idx + 1)..n {
-        let def_idx = compiled.execution_order[run_idx];
-        let node = &compiled.definition.nodes[def_idx];
-        if node.node_type == "output" {
-            continue;
-        }
-        if compiled.position_is_region_internal(run_idx) {
-            continue;
-        }
-        if !node_has_live_input(&compiled, run_idx, &outputs, &active_by_pos) {
-            active_by_pos[run_idx] = Some(HashSet::new());
-            continue;
-        }
-        let inputs = build_inputs(&compiled, run_idx, &outputs, &active_by_pos);
-        let adapter = match adapters.get(&node.node_type) {
-            Some(a) => a,
-            None => {
-                post_error = Some(format!(
-                    "no adapter for post-producer node '{}' (type '{}')",
-                    node.id, node.node_type
-                ));
-                break;
-            }
-        };
-        let step_started = ctx.clock.now_ms();
-        let attempt = Instant::now();
-        emit_node_started(&ctx, &node.id, &node.node_type);
-        let inbound: &FlowEnvelope =
-            io_mapping_inbound(&inputs).unwrap_or_else(|| ctx.initial_envelope.as_ref());
-        match run_node_with_io_mapping(adapter.as_ref(), node, inbound, &inputs, &ctx).await {
-            Ok(env) => {
-                emit_node_finished(&ctx, &node.id, &TraceStatus::Ok);
-                trace.push(TraceStep {
-                    node_id: node.id.clone(),
-                    node_type: node.node_type.clone(),
-                    started_at_ms: step_started,
-                    duration_ms: attempt.elapsed().as_millis() as u64,
-                    status: TraceStatus::Ok,
-                    usage: take_node_usage(&ctx, &node.id),
-                });
-                active_by_pos[run_idx] =
-                    compute_active_ports(&compiled, adapters.as_ref(), run_idx, &env);
-                outputs[run_idx] = Some(Arc::new(env));
-            }
-            Err(e) => {
-                let msg = e.to_string();
-                emit_node_failure_reason(&ctx, &node.id, &e);
-                emit_node_finished(
-                    &ctx,
-                    &node.id,
-                    &TraceStatus::Error {
-                        message: msg.clone(),
-                    },
-                );
-                trace.push(TraceStep {
-                    node_id: node.id.clone(),
-                    node_type: node.node_type.clone(),
-                    started_at_ms: step_started,
-                    duration_ms: attempt.elapsed().as_millis() as u64,
-                    status: TraceStatus::Error {
-                        message: msg.clone(),
-                    },
-                    usage: None,
-                });
-                post_error = Some(format!("post-producer node '{}' failed: {msg}", node.id));
-                break;
-            }
-        }
-    }
+    let post_error = run_post_producer_nodes(
+        &compiled,
+        adapters.as_ref(),
+        &ctx,
+        producer_run_idx,
+        &[],
+        &mut outputs,
+        &mut active_by_pos,
+        &mut trace,
+    )
+    .await;
 
     // Trailer: one terminal finish marker so the client's stream settles with a
     // finish_reason (intermediate iteration finishes were suppressed).
@@ -2560,6 +2636,97 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
     let _ = outcome_tx.send(outcome);
 }
 
+/// Runs the blocking nodes that stand after the stream producer, over the
+/// producer's settled output stored at `outputs[producer_run_idx]`: the node
+/// that writes the turn, the node that checks the answer. The `output` sink
+/// never runs as a node on the streaming path — the stream IS the output — and
+/// `skip` names the stream chain, which already ran as part of the stream.
+/// Returns the failure that stopped the tail, if any.
+#[allow(clippy::too_many_arguments)]
+async fn run_post_producer_nodes(
+    compiled: &CompiledFlow,
+    adapters: &AdapterRegistry,
+    ctx: &ExecutionContext,
+    producer_run_idx: usize,
+    skip: &[usize],
+    outputs: &mut [Option<Arc<FlowEnvelope>>],
+    active_by_pos: &mut [Option<HashSet<String>>],
+    trace: &mut Vec<TraceStep>,
+) -> Option<String> {
+    let n = compiled.execution_order.len();
+    let mut post_error: Option<String> = None;
+    for run_idx in (producer_run_idx + 1)..n {
+        let def_idx = compiled.execution_order[run_idx];
+        let node = &compiled.definition.nodes[def_idx];
+        if node.node_type == "output" {
+            continue;
+        }
+        if compiled.position_is_region_internal(run_idx) || skip.contains(&run_idx) {
+            continue;
+        }
+        if !node_has_live_input(compiled, run_idx, outputs, active_by_pos) {
+            active_by_pos[run_idx] = Some(HashSet::new());
+            continue;
+        }
+        let inputs = build_inputs(compiled, run_idx, outputs, active_by_pos);
+        let adapter = match adapters.get(&node.node_type) {
+            Some(a) => a,
+            None => {
+                post_error = Some(format!(
+                    "no adapter for post-producer node '{}' (type '{}')",
+                    node.id, node.node_type
+                ));
+                break;
+            }
+        };
+        let step_started = ctx.clock.now_ms();
+        let attempt = Instant::now();
+        emit_node_started(ctx, &node.id, &node.node_type);
+        let inbound: &FlowEnvelope =
+            io_mapping_inbound(&inputs).unwrap_or_else(|| ctx.initial_envelope.as_ref());
+        match run_node_with_io_mapping(adapter.as_ref(), node, inbound, &inputs, ctx).await {
+            Ok(env) => {
+                emit_node_finished(ctx, &node.id, &TraceStatus::Ok);
+                trace.push(TraceStep {
+                    node_id: node.id.clone(),
+                    node_type: node.node_type.clone(),
+                    started_at_ms: step_started,
+                    duration_ms: attempt.elapsed().as_millis() as u64,
+                    status: TraceStatus::Ok,
+                    usage: take_node_usage(ctx, &node.id),
+                });
+                active_by_pos[run_idx] =
+                    compute_active_ports(compiled, adapters, run_idx, &env);
+                outputs[run_idx] = Some(Arc::new(env));
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                emit_node_failure_reason(ctx, &node.id, &e);
+                emit_node_finished(
+                    ctx,
+                    &node.id,
+                    &TraceStatus::Error {
+                        message: msg.clone(),
+                    },
+                );
+                trace.push(TraceStep {
+                    node_id: node.id.clone(),
+                    node_type: node.node_type.clone(),
+                    started_at_ms: step_started,
+                    duration_ms: attempt.elapsed().as_millis() as u64,
+                    status: TraceStatus::Error {
+                        message: msg.clone(),
+                    },
+                    usage: None,
+                });
+                post_error = Some(format!("post-producer node '{}' failed: {msg}", node.id));
+                break;
+            }
+        }
+    }
+    post_error
+}
+
 struct FinalizerInputs {
     started: Instant,
     /// Shared with the executing flow: the finalizer settles the outcome, so it
@@ -2576,6 +2743,21 @@ struct FinalizerInputs {
     progress: Arc<dyn crate::flow_engine::dispatchers::ProgressSink>,
     progress_scope: String,
     run_end: RunEnd,
+    /// `None` for a flow that is the producer alone.
+    post: Option<PostProducer>,
+}
+
+/// What the finalizer needs to run the blocking nodes behind the producer
+/// once the stream has settled.
+struct PostProducer {
+    compiled: Arc<CompiledFlow>,
+    adapters: Arc<AdapterRegistry>,
+    ctx: ExecutionContext,
+    producer_run_idx: usize,
+    /// Stream chain positions: they ran as part of the stream.
+    chain: Vec<usize>,
+    outputs: Vec<Option<Arc<FlowEnvelope>>>,
+    active_by_pos: Vec<Option<HashSet<String>>>,
 }
 
 async fn finalize_streaming_flow(
@@ -2808,6 +2990,47 @@ async fn finalize_streaming_flow(
         },
     });
 
+    // The blocking nodes behind the producer see the settled answer; what the
+    // last of them wrote into `meta` (a verdict on the answer) is part of the
+    // outcome, while the payload stays the answer the client was streamed.
+    if let Some(post) = inputs.post.take().filter(|_| !cancelled && error.is_none() && !is_audio_path) {
+        let PostProducer {
+            compiled,
+            adapters,
+            ctx,
+            producer_run_idx,
+            chain,
+            mut outputs,
+            mut active_by_pos,
+        } = post;
+        let settled = Arc::new(final_envelope.clone());
+        active_by_pos[producer_run_idx] =
+            compute_active_ports(&compiled, adapters.as_ref(), producer_run_idx, &settled);
+        outputs[producer_run_idx] = Some(settled);
+        error = run_post_producer_nodes(
+            &compiled,
+            adapters.as_ref(),
+            &ctx,
+            producer_run_idx,
+            &chain,
+            &mut outputs,
+            &mut active_by_pos,
+            &mut inputs.trace,
+        )
+        .await;
+        let last = outputs[producer_run_idx + 1..]
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(offset, output)| output.is_some() && !chain.contains(&(producer_run_idx + 1 + offset)))
+            .and_then(|(_, output)| output.as_ref());
+        if let Some(last) = last.filter(|_| error.is_none()) {
+            final_envelope
+                .meta
+                .extend(last.meta.iter().map(|(key, value)| (key.clone(), value.clone())));
+        }
+    }
+
     let aggregate_usage = aggregate_usage(&inputs.trace);
     let total_latency_ms = inputs.started.elapsed().as_millis() as i64;
     // finish_reason priority: cancel/error > audio_finish (chain
@@ -2935,10 +3158,26 @@ fn build_inputs(
         .collect()
 }
 
+/// The answer of a flow: the output of its `flow_result` block when one ran,
+/// otherwise of the block that comes last in the execution order. With
+/// parallel branches "last" is an accident of their lengths, which is what the
+/// marker block is for.
 fn pick_final_envelope(
+    compiled: &CompiledFlow,
     outputs: &[Option<Arc<FlowEnvelope>>],
     initial: &Arc<FlowEnvelope>,
 ) -> FlowEnvelope {
+    use crate::flow_engine::node_adapters::flow_result::NODE_TYPE as RESULT;
+    let marked = compiled
+        .execution_order
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, def)| compiled.definition.nodes[**def].node_type == RESULT)
+        .find_map(|(pos, _)| outputs.get(pos).and_then(|slot| slot.as_ref()));
+    if let Some(env) = marked {
+        return (**env).clone();
+    }
     for slot in outputs.iter().rev() {
         if let Some(env) = slot {
             return (**env).clone();
@@ -3937,6 +4176,7 @@ mod concurrent_executor_tests {
         r.register(Arc::new(CombineNodeAdapter::new()));
         r.register(Arc::new(ConditionNodeAdapter::new()));
         r.register(Arc::new(crate::flow_engine::node_adapters::ActivityResultNodeAdapter::new()));
+        r.register(Arc::new(crate::flow_engine::node_adapters::FlowResultNodeAdapter::new()));
         r.register(Arc::new(SleepAdapter));
         Arc::new(r)
     }
@@ -4154,6 +4394,32 @@ mod concurrent_executor_tests {
         execute_blocking(db(), compiled, initial, stub_ctx(), reg)
             .await
             .expect("exec")
+    }
+
+    /// Two parallel branches of different lengths: the answer is the block
+    /// the flow marks, not the one the longer branch happens to end with.
+    #[tokio::test]
+    async fn a_flow_result_block_names_the_answer_among_parallel_branches() {
+        let json = r#"{
+            "nodes":[
+                {"id":"t","type":"trigger","config":{}},
+                {"id":"short","type":"sleep","config":{}},
+                {"id":"answer","type":"flow_result","config":{}},
+                {"id":"long_a","type":"sleep","config":{}},
+                {"id":"long_b","type":"sleep","config":{}},
+                {"id":"long_c","type":"sleep","config":{}}
+            ],
+            "edges":[
+                {"from":"t","to":"short","from_port":"text","to_port":"in"},
+                {"from":"short","to":"answer","from_port":"full","to_port":"in"},
+                {"from":"t","to":"long_a","from_port":"text","to_port":"in"},
+                {"from":"long_a","to":"long_b","from_port":"full","to_port":"in"},
+                {"from":"long_b","to":"long_c","from_port":"full","to_port":"in"}
+            ]
+        }"#;
+        let outcome = run_with_input(json, "x").await;
+        assert_eq!(node_status(&outcome, "long_c"), Some(&TraceStatus::Ok));
+        assert_eq!(outcome.final_envelope.payload.as_text(), Some("short"));
     }
 
     /// condition → tylko aktywna gałąź się wykonuje; nieaktywna jest Skipped,
@@ -5385,6 +5651,72 @@ mod loop_region_tests {
                 .and_then(|v| v.as_str()),
             Some("max_iterations")
         );
+    }
+
+    /// A loop region ahead of the stream producer (a search loop feeding the
+    /// block that streams the answer) runs all its rounds before the stream
+    /// starts; walked member by member it would run once, each member reading
+    /// the entry's output.
+    #[tokio::test]
+    async fn a_streaming_run_drives_a_region_that_precedes_its_producer() {
+        use crate::flow_engine::dispatchers::ProgressEvent;
+        use crate::flow_engine::node_adapter::test_support::{
+            CapturingProgress, TestStreamProducer,
+        };
+        use crate::flow_engine::envelope::EnvelopeDelta;
+        use crate::flow_engine::executor::execute_streaming;
+        use futures::StreamExt;
+        let mut r = AdapterRegistry::new();
+        r.register(Arc::new(TriggerNodeAdapter::new()));
+        r.register(Arc::new(OutputNodeAdapter::new()));
+        r.register(Arc::new(AgentBodyAdapter { stop_at: 1000 }));
+        r.register(Arc::new(NeverApprovingGate));
+        r.register_stream_producer(Arc::new(TestStreamProducer::new("test_producer")));
+        let reg = Arc::new(r);
+        let flow = json!({
+            "nodes": [
+                {"id": "t", "type": "trigger", "config": {}},
+                {"id": "b", "type": "region_test_body", "region": "search",
+                 "config": {"loop_max_iterations": 3}},
+                {"id": "g", "type": "critic_gate", "region": "search", "config": {}},
+                {"id": "p", "type": "test_producer", "config": {}},
+                {"id": "o", "type": "output", "config": {"mode": "stream"}}
+            ],
+            "edges": [
+                {"from": "t", "to": "b", "from_port": "text", "to_port": "in"},
+                {"from": "b", "to": "g", "from_port": "full", "to_port": "in"},
+                {"from": "g", "to": "b", "from_port": "full", "to_port": "in", "kind": "loop_back"},
+                {"from": "g", "to": "p", "from_port": "full", "to_port": "in"},
+                {"from": "p", "to": "o", "from_port": "stream", "to_port": "text"}
+            ]
+        });
+        let compiled =
+            Arc::new(CompiledFlow::from_json("0", &flow.to_string(), &reg).expect("compile"));
+        let capture = Arc::new(CapturingProgress::new());
+        let mut ctx = stub_ctx();
+        ctx.progress = capture.clone();
+        let mut initial = FlowEnvelope::empty();
+        initial.payload = FlowValue::Text("hi".into());
+
+        let exec = execute_streaming(db(), compiled, initial, ctx, reg)
+            .await
+            .expect("execute_streaming");
+        let mut text = String::new();
+        let mut stream = exec.stream;
+        while let Some(item) = stream.next().await {
+            if let EnvelopeDelta::Llm(c) = item.expect("delta ok") {
+                text.push_str(&c.text_delta);
+            }
+        }
+        assert!(text.contains("hello from test producer"), "stream: {text:?}");
+        exec.outcome.await.expect("outcome");
+
+        let rounds = capture
+            .events()
+            .into_iter()
+            .filter(|(_, e)| matches!(e, ProgressEvent::IterationStarted { .. }))
+            .count();
+        assert_eq!(rounds, 3, "the region runs its whole round budget");
     }
 
     /// (d) conversation history accumulates across iterations in ONE envelope:

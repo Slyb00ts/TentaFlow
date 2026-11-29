@@ -10,6 +10,7 @@
 pub mod activity;
 pub mod api_spec;
 pub mod archive;
+pub mod citations;
 pub mod attachments;
 pub mod auto_runs;
 pub mod build_profiles;
@@ -25,6 +26,7 @@ pub mod ml_link;
 pub mod models;
 pub mod notifications;
 pub mod project_db;
+pub mod rag_settings;
 pub mod reports;
 pub mod repository;
 pub mod runs;

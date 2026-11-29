@@ -456,8 +456,14 @@ pub fn start_unified_server_with_permissions(
                         // jest mały (50-300 B) — Nagle czeka aż buffer się
                         // zapelni albo 200ms timeout, co blokuje LLM streaming
                         // do widocznych "tokenow co 30s". Loopback też dotyczy.
+                        // A failure here means the peer already closed the
+                        // connection it had queued (macOS reports EINVAL for
+                        // setsockopt on such a socket), so there is nothing to
+                        // serve — and a client opening and dropping connections
+                        // in a loop must not turn into one warning per attempt.
                         if let Err(e) = conn.0.set_nodelay(true) {
-                            tracing::warn!("set_nodelay failed dla {}: {}", conn.1, e);
+                            tracing::debug!("dropping connection from {} closed before accept: {}", conn.1, e);
+                            continue;
                         }
                         conn
                     }

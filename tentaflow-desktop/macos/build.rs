@@ -87,11 +87,14 @@ fn main() {
     // 4. Skopiuj dylib obok wynikowego cargo binary (target/release/) zeby
     //    aplikacja znalazla go przez @rpath przy uruchomieniu z `cargo run`.
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    // OUT_DIR = target/release/build/<crate-hash>/out — wlasciwy target_dir to 4 levels up.
+    // The profile directory is the parent of the `build` directory above
+    // OUT_DIR; a fixed ancestor count breaks when Cargo changes the layout
+    // below `build/` (`<crate>-<hash>/out` became `<crate>/<hash>/out`).
     let target_dir = out_dir
         .ancestors()
-        .nth(3)
-        .expect("OUT_DIR musi miec target/<profile>/build/<hash>/out struktura");
+        .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+        .and_then(|build| build.parent())
+        .expect("OUT_DIR has no `build` ancestor");
     let dest = target_dir.join("libMLXBridge.dylib");
     if let Err(e) = std::fs::copy(&dylib_path, &dest) {
         panic!(

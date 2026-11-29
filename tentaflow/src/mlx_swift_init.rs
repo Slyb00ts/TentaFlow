@@ -16,19 +16,21 @@ use libloading::{Library, Symbol};
 use tracing::{info, warn};
 
 type LoadModelFn = unsafe extern "C" fn(*const c_char, *mut c_void) -> i32;
-type UnloadModelFn = unsafe extern "C" fn(*mut c_void);
+type UnloadModelFn = unsafe extern "C" fn(*const c_char, *mut c_void);
 type GenerateFn = unsafe extern "C" fn(
+    model_path: *const c_char,
     prompt: *const c_char,
     max_tokens: i32,
     temperature: f32,
     top_p: f32,
+    repeat_penalty: f32,
     max_context_tokens: i32,
     memory_budget_mb: i32,
     token_callback: extern "C" fn(*const c_char, bool, u32, u32, f32, f32, *mut c_void),
     callback_context: *mut c_void,
     context: *mut c_void,
 ) -> i32;
-type ModelInfoFn = unsafe extern "C" fn(*mut c_void) -> *mut c_char;
+type ModelInfoFn = unsafe extern "C" fn(*const c_char, *mut c_void) -> *mut c_char;
 type GetContextFn = unsafe extern "C" fn() -> *mut c_void;
 type EmbedFn = unsafe extern "C" fn(*const c_char, *mut i32, *mut c_void) -> *mut f32;
 type LoadEmbedderFn = unsafe extern "C" fn(*const c_char, *mut c_void) -> i32;

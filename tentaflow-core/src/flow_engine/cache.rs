@@ -78,9 +78,15 @@ pub const CRITIC_GATE_NODE_TYPE: &str = "critic_gate";
 /// spins until the plan has no open task left.
 pub const TASK_GATE_NODE_TYPE: &str = "task_gate";
 
+/// The RAG verdict gate: the search loop spins until the judge's verdict says
+/// the collected context is enough or names no new sub-question.
+pub const RAG_JUDGE_NODE_TYPE: &str = "rag_judge";
+
 /// Does this block decide when a loop region ends?
 pub fn is_loop_gate(node_type: &str) -> bool {
-    node_type == CRITIC_GATE_NODE_TYPE || node_type == TASK_GATE_NODE_TYPE
+    node_type == CRITIC_GATE_NODE_TYPE
+        || node_type == TASK_GATE_NODE_TYPE
+        || node_type == RAG_JUDGE_NODE_TYPE
 }
 
 /// Klucz `envelope.meta`: model uderzyl w sufit tokenow w TEJ turze.

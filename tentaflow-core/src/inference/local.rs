@@ -26,6 +26,27 @@ pub struct LocalInferenceHandler {
     inference_manager: Arc<RwLock<InferenceManager>>,
 }
 
+/// A request's model resolved to the engine that holds it, with everything the
+/// prompt build needs read once.
+struct ResolvedLocalModel {
+    engine: Arc<dyn super::InferenceEngine>,
+    deploy_params: super::DeployParamsSnapshot,
+    template: ChatTemplate,
+    context_length: Option<u32>,
+    info: Option<super::ModelInfo>,
+}
+
+impl ResolvedLocalModel {
+    /// Name reported in the response: the loaded model's own name, or the
+    /// requested one when the engine reports none.
+    fn response_name(&self, requested: &str) -> String {
+        self.info
+            .as_ref()
+            .map(|i| i.name.clone())
+            .unwrap_or_else(|| requested.to_string())
+    }
+}
+
 /// Marker recognised by the Qwen-family chat templates as "answer without a
 /// thinking block". Harmless to models that do not know it — it reads as a
 /// short instruction rather than corrupting the turn.
@@ -36,6 +57,12 @@ const NO_THINK_MARKER: &str = "/no_think";
 /// embedded path simply never read it until now.
 fn reasoning_disabled(effort: Option<&str>) -> bool {
     effort.is_some_and(|e| matches!(e.trim().to_ascii_lowercase().as_str(), "none" | "off"))
+}
+
+/// Whether the caller named a reasoning level. A request without one leaves
+/// the model on its template's default, which for Gemma is no reasoning.
+fn reasoning_requested(effort: Option<&str>) -> bool {
+    effort.is_some_and(|e| !e.trim().is_empty()) && !reasoning_disabled(effort)
 }
 
 /// Appends the marker to the system turn, or inserts a system turn when the
@@ -283,30 +310,22 @@ impl LocalInferenceHandler {
         request: &ChatCompletionRequest,
         tools: Option<&[crate::api::openai::types::Tool]>,
     ) -> anyhow::Result<ChatCompletionResponse> {
-        let template = self.get_chat_template().await;
-        let (deploy_params, context_length) = {
-            let manager = self.inference_manager.read().await;
-            (manager.get_deploy_params(), manager.active_context_length())
-        };
-        let params =
-            Self::request_to_generate_params(request, &template, &deploy_params, context_length, tools);
-        let model_name = self
-            .loaded_model_name()
-            .await
-            .unwrap_or_else(|| request.model.clone());
+        let model = self.loaded_model(&request.model).await?;
+        let params = Self::request_to_generate_params(
+            request,
+            &model.template,
+            &model.deploy_params,
+            model.context_length,
+            tools,
+        );
+        let model_name = model.response_name(&request.model);
 
         debug!(
             "Lokalna inferencja chat completion: model={}, max_tokens={}",
             model_name, params.max_tokens
         );
 
-        let result = {
-            let manager = self.inference_manager.read().await;
-            let engine = manager
-                .active_engine()
-                .ok_or_else(|| anyhow::anyhow!("Brak zaladowanego modelu lokalnego"))?;
-            engine.generate(params).await?
-        };
+        let result = model.engine.generate(params).await?;
 
         let response = Self::generate_result_to_response(&result, &model_name);
         Ok(response)
@@ -321,17 +340,15 @@ impl LocalInferenceHandler {
         request: &ChatCompletionRequest,
         tools: Option<&[crate::api::openai::types::Tool]>,
     ) -> anyhow::Result<mpsc::Receiver<ChatCompletionChunk>> {
-        let template = self.get_chat_template().await;
-        let (deploy_params, context_length) = {
-            let manager = self.inference_manager.read().await;
-            (manager.get_deploy_params(), manager.active_context_length())
-        };
-        let params =
-            Self::request_to_generate_params(request, &template, &deploy_params, context_length, tools);
-        let model_name = self
-            .loaded_model_name()
-            .await
-            .unwrap_or_else(|| request.model.clone());
+        let model = self.loaded_model(&request.model).await?;
+        let params = Self::request_to_generate_params(
+            request,
+            &model.template,
+            &model.deploy_params,
+            model.context_length,
+            tools,
+        );
+        let model_name = model.response_name(&request.model);
         let completion_id = format!("chatcmpl-{}", Uuid::new_v4());
         let created = chrono::Utc::now().timestamp() as u64;
 
@@ -340,13 +357,7 @@ impl LocalInferenceHandler {
             model_name, completion_id
         );
 
-        let token_rx = {
-            let manager = self.inference_manager.read().await;
-            let engine = manager
-                .active_engine()
-                .ok_or_else(|| anyhow::anyhow!("Brak zaladowanego modelu lokalnego"))?;
-            engine.generate_stream(params).await?
-        };
+        let token_rx = model.engine.generate_stream(params).await?;
 
         let (chunk_tx, chunk_rx) = mpsc::channel::<ChatCompletionChunk>(256);
 
@@ -378,12 +389,15 @@ impl LocalInferenceHandler {
 
         debug!("Lokalne embeddingi: {} tekstow", params.texts.len());
 
-        let result = {
-            let manager = self.inference_manager.read().await;
-            let engine = manager
-                .active_engine()
-                .ok_or_else(|| anyhow::anyhow!("Brak zaladowanego modelu lokalnego"))?;
-            engine.embeddings(params).await?
+        let result = match self.loaded_model(&request.model).await {
+            Ok(model) => model.engine.embeddings(params).await?,
+            // An MLX embedder is not a generation model: it sits in the
+            // bridge's own embedder slot and is never in the manager.
+            #[cfg(feature = "inference-mlx")]
+            Err(_) if super::mlx_swift_bridge::is_available() => {
+                super::mlx_swift_bridge::embeddings(params).await?
+            }
+            Err(e) => return Err(e),
         };
 
         // Engines that tokenize themselves report the real count; otherwise
@@ -417,37 +431,43 @@ impl LocalInferenceHandler {
         })
     }
 
-    /// Czy lokalne LLM jest dostepne i ma zaladowany model?
-    pub async fn is_available(&self) -> bool {
-        let manager = self.inference_manager.read().await;
-        manager
-            .active_engine()
-            .map(|e| e.is_loaded())
-            .unwrap_or(false)
-    }
-
-    /// Jaki model jest zaladowany?
-    pub async fn loaded_model_name(&self) -> Option<String> {
-        let manager = self.inference_manager.read().await;
-        manager
-            .active_engine()
-            .and_then(|e| e.model_info())
-            .map(|info| info.name)
-    }
-
     // ========================================================================
     // KONWERSJA TYPOW
     // ========================================================================
 
-    /// Pobiera wykryty szablon chatu z aktywnego silnika inferencji.
-    /// Jesli model nie jest zaladowany lub brak info — zwraca Plain.
-    async fn get_chat_template(&self) -> ChatTemplate {
-        let info = {
+    /// Resolves the model a request names to its engine. The manager lock is
+    /// released before anything is generated: the engine is shared, so a long
+    /// generation never blocks a deploy or an unload of another model.
+    async fn loaded_model(&self, model_name: &str) -> anyhow::Result<ResolvedLocalModel> {
+        let (engine, deploy_params) = {
             let manager = self.inference_manager.read().await;
-            manager.active_engine().and_then(|e| e.model_info())
+            manager.model(model_name).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Model '{}' nie jest zaladowany lokalnie (zaladowane: {})",
+                    model_name,
+                    manager.loaded_models().join(", ")
+                )
+            })?
         };
+        let info = engine.model_info();
+        let template = Self::chat_template_of(info.as_ref());
+        let context_length = info
+            .as_ref()
+            .map(|i| i.context_length)
+            .filter(|len| *len > 0);
+        Ok(ResolvedLocalModel {
+            engine,
+            deploy_params,
+            template,
+            context_length,
+            info,
+        })
+    }
+
+    /// Chat template of a loaded model; `Plain` when the engine reports no info.
+    fn chat_template_of(info: Option<&super::ModelInfo>) -> ChatTemplate {
         let Some(info) = info else {
-            warn!("get_chat_template: brak aktywnego silnika/model_info — Plain");
+            warn!("chat_template_of: silnik nie zwrocil model_info — Plain");
             return ChatTemplate::Plain;
         };
 
@@ -460,7 +480,7 @@ impl LocalInferenceHandler {
         if is_dir {
             let detected = crate::routing::chat_template::detect_chat_template(model_dir);
             debug!(
-                "get_chat_template: backend={} path={:?} re-detekcja={:?}",
+                "chat_template_of: backend={} path={:?} re-detekcja={:?}",
                 info.backend,
                 info.path,
                 detected.name()
@@ -474,6 +494,9 @@ impl LocalInferenceHandler {
                 "chatml" => ChatTemplate::ChatML,
                 "llama3" => ChatTemplate::Llama3,
                 "mistral" => ChatTemplate::Mistral,
+                "gemma" => ChatTemplate::Gemma {
+                    closed_thought: false,
+                },
                 "alpaca" => ChatTemplate::Alpaca,
                 _ => ChatTemplate::Plain,
             })
@@ -523,13 +546,27 @@ impl LocalInferenceHandler {
         // pass `enable_thinking` to — so this is the one place the switch can
         // exist. Extraction work (summarise this page, classify this text) pays
         // the full cost of a thinking block for no benefit.
+        let enable_thinking = !reasoning_disabled(request.reasoning_effort.as_deref());
+        // Taken before the Qwen marker below: a template rendered by the
+        // engine gets the switch as a parameter, not as text in the system turn.
+        let chat = super::ChatConversation {
+            messages: chat_messages
+                .iter()
+                .map(|m| (m.role.clone(), m.content.clone()))
+                .collect(),
+            enable_thinking,
+        };
         let mut chat_messages = chat_messages;
-        if reasoning_disabled(request.reasoning_effort.as_deref()) {
+        if !enable_thinking {
             apply_no_think(&mut chat_messages);
         }
 
         // Sformatuj prompt wedlug szablonu chatu
-        let prompt = template.format_messages(&chat_messages, true);
+        let prompt = template.format_messages(
+            &chat_messages,
+            true,
+            reasoning_requested(request.reasoning_effort.as_deref()),
+        );
 
         // Dodaj stop sequences z szablonu
         let mut stop_sequences = request.stop.clone().unwrap_or_default();
@@ -619,6 +656,7 @@ impl LocalInferenceHandler {
             repeat_penalty,
             stop_sequences,
             system_prompt: None, // system prompt jest juz wbudowany w sformatowany prompt
+            chat: Some(chat),
             // Deploy-time caps (request_override=false) — pinned by the wizard,
             // enforced by the MLX runtime guard. Not overridable per request.
             max_context_tokens: defaults.max_context_tokens,

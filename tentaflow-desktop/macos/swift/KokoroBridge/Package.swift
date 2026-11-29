@@ -32,7 +32,7 @@ let package = Package(
         // on ml-explore/mlx-swift, so that one resolves to the fork as well.
         .package(
             url: "https://github.com/PrismML-Eng/mlx-swift.git",
-            revision: "9c3a80a4ce8be105540e378c2a703bfc9de57f25"
+            revision: "6ec1d330e67437561a7a8b426ff3e628bf4d15ec"
         ),
         // Vendored MisakiSwift (fork 1.0.6): upstream pins ml-explore/mlx-swift
         // exact 0.30.2; the local copy pins the same fork revision as above. See

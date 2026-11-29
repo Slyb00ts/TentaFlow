@@ -7,8 +7,7 @@
 // =============================================================================
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
@@ -125,94 +124,6 @@ impl LoadableEngine for PythonBundleEngine {
             service = %self.service_name, pid = p, killed,
             "PythonBundleEngine: wyladowano (terminate)"
         );
-        Ok(())
-    }
-}
-
-// =============================================================================
-// EmbeddedEngine — MLX, llama.cpp. Wspoldzielony InferenceManager (jeden
-// active engine na raz w obecnej architekturze).
-// =============================================================================
-
-pub struct EmbeddedEngine {
-    pub engine_id: String,
-    pub service_name: String,
-    pub model_path: PathBuf,
-    pub model_repo: String,
-    /// "mlx" / "llamacpp" — backend selector.
-    pub backend: String,
-    pub vram_estimated_mb: u64,
-    loaded: AtomicBool,
-}
-
-impl EmbeddedEngine {
-    pub fn new(
-        engine_id: String,
-        service_name: String,
-        model_path: PathBuf,
-        model_repo: String,
-        backend: String,
-        vram_estimated_mb: u64,
-        already_loaded: bool,
-    ) -> Self {
-        Self {
-            engine_id,
-            service_name,
-            model_path,
-            model_repo,
-            backend,
-            vram_estimated_mb,
-            loaded: AtomicBool::new(already_loaded),
-        }
-    }
-}
-
-#[async_trait]
-impl LoadableEngine for EmbeddedEngine {
-    fn engine_id(&self) -> &str {
-        &self.engine_id
-    }
-    fn service_name(&self) -> &str {
-        &self.service_name
-    }
-    fn vram_estimated_mb(&self) -> u64 {
-        self.vram_estimated_mb
-    }
-    fn is_loaded(&self) -> bool {
-        self.loaded.load(Ordering::Acquire)
-    }
-
-    async fn ensure_loaded(&self) -> Result<()> {
-        if self.is_loaded() {
-            return Ok(());
-        }
-        let shared = crate::inference::shared_inference_manager();
-        let mut mgr = shared.write().await;
-        let _info = mgr
-            .load_model(
-                &self.model_path,
-                crate::inference::DeployParamsSnapshot::default(),
-                Some(&self.backend),
-            )
-            .await
-            .with_context(|| format!("load_model {}/{}", self.backend, self.model_repo))?;
-        self.loaded.store(true, Ordering::Release);
-        info!(
-            service = %self.service_name, model = %self.model_repo, backend = %self.backend,
-            "EmbeddedEngine: zaladowano"
-        );
-        Ok(())
-    }
-
-    async fn unload(&self) -> Result<()> {
-        if !self.is_loaded() {
-            return Ok(());
-        }
-        let shared = crate::inference::shared_inference_manager();
-        let mut mgr = shared.write().await;
-        mgr.unload_model().await.context("unload_model")?;
-        self.loaded.store(false, Ordering::Release);
-        info!(service = %self.service_name, "EmbeddedEngine: wyladowano");
         Ok(())
     }
 }

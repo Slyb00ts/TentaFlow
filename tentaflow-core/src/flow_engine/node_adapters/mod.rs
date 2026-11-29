@@ -34,6 +34,9 @@ pub mod exec_command;
 pub mod task_gate;
 // Registered UNCONDITIONALLY: a seeded flow naming `graph_extract` must still
 // validate on a build without cozo (the writes inside are feature-gated).
+pub mod flow_result;
+pub mod graph_conflicts;
+pub mod graph_fact_vectors;
 pub mod graph_extract;
 #[cfg(feature = "graph")]
 pub mod graph_search;
@@ -109,6 +112,9 @@ pub use document_router::DocumentRouterNodeAdapter;
 pub use embed_chunks::EmbedChunksNodeAdapter;
 pub use embeddings::EmbeddingsNodeAdapter;
 pub use exec_command::ExecCommandNodeAdapter;
+pub use flow_result::FlowResultNodeAdapter;
+pub use graph_conflicts::GraphConflictsNodeAdapter;
+pub use graph_fact_vectors::GraphFactVectorsNodeAdapter;
 pub use graph_extract::GraphExtractNodeAdapter;
 #[cfg(feature = "graph")]
 pub use graph_search::GraphSearchNodeAdapter;
@@ -133,7 +139,7 @@ pub use platform_switch::PlatformSwitchNodeAdapter;
 pub use project_knowledge::ProjectKnowledgeNodeAdapter;
 pub use rag_graphrag::{RagGraphFactsNodeAdapter, RagGraphSeedNodeAdapter};
 pub use rag_multihop::{
-    RagAccumulateNodeAdapter, RagFinalizeNodeAdapter, RagJudgeNodeAdapter, RagOverviewNodeAdapter,
+    RagAccumulateNodeAdapter, RagAnswerCheckNodeAdapter, RagAnswerVerdictNodeAdapter, RagFinalizeNodeAdapter, RagPlanNodeAdapter, RagJudgeNodeAdapter, RagOverviewNodeAdapter,
     RagQuerySeedNodeAdapter,
 };
 pub use reranker::RerankerNodeAdapter;
@@ -159,3 +165,117 @@ pub use vision_ocr::VisionOcrNodeAdapter;
 pub use vision_parse::VisionParseNodeAdapter;
 pub use vision_parse_pages::VisionParsePagesNodeAdapter;
 pub use workspace_context::WorkspaceContextNodeAdapter;
+
+/// What a single-call block takes from the agent it names in `agent_id`: the
+/// parts of the call a user tunes in the Agents screen instead of in code.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct BlockAgent {
+    pub prompt: Option<String>,
+    pub model: Option<String>,
+    pub temperature: Option<f32>,
+    pub max_tokens: Option<u32>,
+}
+
+impl BlockAgent {
+    pub(crate) fn from_row(agent: &crate::db::models::DbAgent) -> Self {
+        // `params_json` is validated as a JSON object when the agent is saved.
+        let params: serde_json::Value =
+            serde_json::from_str(&agent.params_json).unwrap_or_default();
+        Self {
+            prompt: agent
+                .system_prompt
+                .clone()
+                .filter(|prompt| !prompt.trim().is_empty()),
+            model: agent.model.clone().filter(|model| !model.is_empty()),
+            temperature: params
+                .get("temperature")
+                .and_then(|v| v.as_f64())
+                .map(|t| t as f32),
+            max_tokens: params
+                .get("max_tokens")
+                .and_then(|v| v.as_u64())
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n > 0),
+        }
+    }
+}
+
+/// The agent named by the block's `agent_id` setting; `None` when the block
+/// names none. A missing or disabled agent is an error, not a silent return to
+/// built-in behaviour: the operator chose that agent.
+pub(crate) fn block_agent(
+    node: &crate::flow_engine::types::FlowNode,
+) -> anyhow::Result<Option<BlockAgent>> {
+    block_agent_at(node, "agent_id")
+}
+
+/// [`block_agent`] for a block that names more than one agent: `key` is the
+/// setting holding this one's id.
+pub(crate) fn block_agent_at(
+    node: &crate::flow_engine::types::FlowNode,
+    key: &str,
+) -> anyhow::Result<Option<BlockAgent>> {
+    let Some(agent_id) = node
+        .config
+        .get(key)
+        .and_then(|v| v.as_str())
+        .filter(|id| !id.is_empty())
+    else {
+        return Ok(None);
+    };
+    let block = &node.node_type;
+    let pool = crate::db::global_pool()
+        .ok_or_else(|| anyhow::anyhow!("{block}: core database unavailable"))?;
+    let agent = crate::db::repository::get_agent(&pool, agent_id)?
+        .ok_or_else(|| anyhow::anyhow!("{block}: agent '{agent_id}' not found"))?;
+    if !agent.is_enabled {
+        anyhow::bail!("{block}: agent '{}' is disabled", agent.name);
+    }
+    Ok(Some(BlockAgent::from_row(&agent)))
+}
+
+/// Integer setting of a block (`node.config[key]`), clamped to `min..=max`. An
+/// absent, non-integer or zero value means "not set" and yields `default`.
+pub(crate) fn setting_usize(
+    node: &crate::flow_engine::types::FlowNode,
+    key: &str,
+    default: usize,
+    min: usize,
+    max: usize,
+) -> usize {
+    node.config
+        .get(key)
+        .and_then(|v| v.as_u64())
+        .filter(|n| *n > 0)
+        .map(|n| (n.min(max as u64) as usize).max(min))
+        .unwrap_or(default)
+}
+
+/// Boolean setting of a block; anything but an explicit boolean yields `default`.
+pub(crate) fn setting_bool(
+    node: &crate::flow_engine::types::FlowNode,
+    key: &str,
+    default: bool,
+) -> bool {
+    node.config
+        .get(key)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(default)
+}
+
+/// Fractional setting of a block, clamped to `min..=max`; an absent or
+/// non-numeric value yields `default`.
+pub(crate) fn setting_f64(
+    node: &crate::flow_engine::types::FlowNode,
+    key: &str,
+    default: f64,
+    min: f64,
+    max: f64,
+) -> f64 {
+    node.config
+        .get(key)
+        .and_then(|v| v.as_f64())
+        .filter(|n| n.is_finite())
+        .map(|n| n.clamp(min, max))
+        .unwrap_or(default)
+}

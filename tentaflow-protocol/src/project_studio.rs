@@ -361,6 +361,38 @@ pub struct TagInfo {
     pub usage_count: u32,
 }
 
+/// One entity of a project's knowledge graph.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnowledgeGraphEntity {
+    /// Normalized key relations refer to.
+    pub id: String,
+    /// The name as the documents wrote it.
+    pub name: String,
+    /// Entity type as the extractor named it ("osoba", "organizacja", …).
+    pub kind: String,
+    /// How many of the project's files name this entity.
+    pub file_count: u32,
+}
+
+/// One stated relation between two entities (`source -[relation]-> target`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnowledgeGraphRelation {
+    pub source: String,
+    pub relation: String,
+    pub target: String,
+}
+
+/// One flow a project may run as its ingest or search flow.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectFlowOption {
+    pub flow_id: String,
+    pub name: String,
+    /// 'ingest' | 'search'
+    pub kind: String,
+    /// Shipped with the platform (restorable to its factory graph).
+    pub is_factory: bool,
+}
+
 /// Aggregated settings view for the project settings screen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSettings {
@@ -376,6 +408,19 @@ pub struct ProjectSettings {
     /// answer the server gives for a project that never opted in.
     #[serde(default)]
     pub graph_extraction: bool,
+    /// Flow that indexes this project's files; empty = the factory ingest flow.
+    #[serde(default)]
+    pub ingest_flow_id: String,
+    /// Flow that answers this project's chat; empty = the factory search flow.
+    #[serde(default)]
+    pub search_flow_id: String,
+    /// Model used by every project agent that names none; empty = the
+    /// platform alias the flow falls back to.
+    #[serde(default)]
+    pub project_model: String,
+    /// Flows the two selects above may point at.
+    #[serde(default)]
+    pub flow_options: Vec<ProjectFlowOption>,
 }
 
 /// Attachment reference stored on cases, run items, steps and tasks.
@@ -1400,6 +1445,14 @@ pub enum ProjectStudioPayload {
         /// request cannot flip it by omission.
         #[serde(default)]
         graph_extraction: Option<bool>,
+        /// `None` leaves the stored choice alone; an empty string returns the
+        /// project to the factory flow (or, for the model, to the alias).
+        #[serde(default)]
+        ingest_flow_id: Option<String>,
+        #[serde(default)]
+        search_flow_id: Option<String>,
+        #[serde(default)]
+        project_model: Option<String>,
     },
     SettingsSaveResult {
         ok: bool,
@@ -2813,6 +2866,21 @@ pub enum ProjectStudioPayload {
     },
     ProjectScopePreviewResponse {
         nodes: Vec<ProjectBreadcrumb>,
+    },
+    /// The project's knowledge graph as extracted from its files.
+    KnowledgeGraphRequest {
+        project_id: String,
+        /// Most entities and most relations to return (server-clamped).
+        limit: u32,
+    },
+    KnowledgeGraphResponse {
+        entities: Vec<KnowledgeGraphEntity>,
+        relations: Vec<KnowledgeGraphRelation>,
+        entity_total: u64,
+        relation_total: u64,
+        /// Stated facts held back until their relation recurs in the project.
+        #[serde(default)]
+        pending_total: u64,
     },
 }
 

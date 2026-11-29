@@ -60,6 +60,27 @@ use super::error::{GraphError, Result};
 /// labelu; wybrany tak, by nie kolidował z realnym labelem ekstrakcji.
 pub const TOMBSTONE_LABEL: &str = "__tombstone__";
 
+/// Label of a node that stands for a document fragment, not an entity. Its only
+/// edges are [`MENTION_REL`] ones; fact queries and the PPR export leave it out.
+pub const PASSAGE_LABEL: &str = "__passage__";
+
+/// Relation of an edge `fragment -> entity`: the fragment names the entity. It
+/// records where an entity occurs even when no stated fact involves it, so a
+/// later document can connect to it without the earlier one being read again.
+pub const MENTION_REL: &str = "__mentions__";
+
+/// `props` of a stated fact that is stored but not in use yet: its kind has not
+/// recurred often enough across the collection (see
+/// `GraphManager::apply_frequency_gate`). Facts, ranking and the graph view
+/// skip such an edge; nothing is lost, and it comes into use by itself when
+/// later documents repeat its kind.
+pub const PENDING_PROPS: &str = r#"{"pending":true}"#;
+
+/// Props of a fact the conflict check has already ruled on. Such a fact is not
+/// sent to a model again until another fact joins its group, and the frequency
+/// gate leaves it in use.
+pub const JUDGED_PROPS: &str = r#"{"judged":true}"#;
+
 /// Kierunek trawersacji krawędzi dla `neighbors`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NeighborDir {
@@ -190,6 +211,10 @@ pub trait GraphBackend: Send + Sync {
         dst: &str,
         provenance_json: &str,
     ) -> Result<()>;
+
+    /// Replaces ONLY the props of edge `(src, rel, dst)`, for the same reason
+    /// [`Self::set_edge_provenance`] exists: an upsert would revive the edge.
+    fn set_edge_props(&self, src: &str, rel: &str, dst: &str, props_json: &str) -> Result<()>;
 
     /// Read-only zapytanie Cozo budowane przez HOST (`Immutable`). Addon NIE
     /// podaje skryptu — to wewnętrzna ścieżka (pagerank/tombstone-list/export);
@@ -601,6 +626,27 @@ impl GraphBackend for CozoBackend {
             .map_err(|e| GraphError::Datalog(e.to_string()))
     }
 
+    fn set_edge_props(&self, src: &str, rel: &str, dst: &str, props_json: &str) -> Result<()> {
+        let mut params = BTreeMap::new();
+        params.insert("src".to_string(), cozo::DataValue::from(src));
+        params.insert("rel".to_string(), cozo::DataValue::from(rel));
+        params.insert("dst".to_string(), cozo::DataValue::from(dst));
+        params.insert("props".to_string(), cozo::DataValue::from(props_json));
+        self.db
+            .run_script(
+                r"
+                ?[src, rel, dst, weight, props, provenance, ts, alive] :=
+                    *edges{src, rel, dst, weight, provenance, ts, alive},
+                    src == $src, rel == $rel, dst == $dst, props = $props
+                :put edges {src, rel, dst => weight, props, provenance, ts, alive}
+                ",
+                params,
+                ScriptMutability::Mutable,
+            )
+            .map_err(|e| GraphError::Datalog(e.to_string()))?;
+        Ok(())
+    }
+
     fn neighbors(
         &self,
         node: &str,
@@ -618,6 +664,13 @@ impl GraphBackend for CozoBackend {
         } else {
             ""
         };
+        // Fragment nodes are not facts: they show up only for a caller that asks
+        // for the mention relation by name.
+        let passages = if rel == Some(MENTION_REL) {
+            String::new()
+        } else {
+            format!(", label != '{PASSAGE_LABEL}'")
+        };
 
         // Tombstone węzłów-sąsiadów odfiltrowany przez join z *nodes (label),
         // martwe krawędzie (`alive=false`) odfiltrowane przez `alive == true`.
@@ -625,20 +678,20 @@ impl GraphBackend for CozoBackend {
         // węzła tombstone jest puste (korekta B1+B2).
         let script = match direction {
             NeighborDir::Out => format!(
-                "?[nbr, rel, weight] := *edges{{src, rel, dst: nbr, weight, alive}}, src == $node{rel_clause}, alive == true, \
+                "?[nbr, rel, weight] := *edges{{src, rel, dst: nbr, weight, alive, props}}, src == $node{rel_clause}, alive == true, props != '{PENDING_PROPS}', \
                  *nodes{{id: src, label: ls}}, ls != '{TOMBSTONE_LABEL}', \
-                 *nodes{{id: nbr, label}}, label != '{TOMBSTONE_LABEL}'\n:limit {limit}"
+                 *nodes{{id: nbr, label}}, label != '{TOMBSTONE_LABEL}'{passages}\n:limit {limit}"
             ),
             NeighborDir::In => format!(
-                "?[nbr, rel, weight] := *edges{{src: nbr, rel, dst, weight, alive}}, dst == $node{rel_clause}, alive == true, \
+                "?[nbr, rel, weight] := *edges{{src: nbr, rel, dst, weight, alive, props}}, dst == $node{rel_clause}, alive == true, props != '{PENDING_PROPS}', \
                  *nodes{{id: dst, label: ld}}, ld != '{TOMBSTONE_LABEL}', \
-                 *nodes{{id: nbr, label}}, label != '{TOMBSTONE_LABEL}'\n:limit {limit}"
+                 *nodes{{id: nbr, label}}, label != '{TOMBSTONE_LABEL}'{passages}\n:limit {limit}"
             ),
             NeighborDir::Both => format!(
-                "out[nbr, rel, weight] := *edges{{src, rel, dst: nbr, weight, alive}}, src == $node{rel_clause}, alive == true, *nodes{{id: src, label: ls}}, ls != '{TOMBSTONE_LABEL}'\n\
-                 inn[nbr, rel, weight] := *edges{{src: nbr, rel, dst, weight, alive}}, dst == $node{rel_clause}, alive == true, *nodes{{id: dst, label: ld}}, ld != '{TOMBSTONE_LABEL}'\n\
-                 ?[nbr, rel, weight] := out[nbr, rel, weight], *nodes{{id: nbr, label}}, label != '{TOMBSTONE_LABEL}'\n\
-                 ?[nbr, rel, weight] := inn[nbr, rel, weight], *nodes{{id: nbr, label}}, label != '{TOMBSTONE_LABEL}'\n\
+                "out[nbr, rel, weight] := *edges{{src, rel, dst: nbr, weight, alive, props}}, src == $node{rel_clause}, alive == true, props != '{PENDING_PROPS}', *nodes{{id: src, label: ls}}, ls != '{TOMBSTONE_LABEL}'\n\
+                 inn[nbr, rel, weight] := *edges{{src: nbr, rel, dst, weight, alive, props}}, dst == $node{rel_clause}, alive == true, props != '{PENDING_PROPS}', *nodes{{id: dst, label: ld}}, ld != '{TOMBSTONE_LABEL}'\n\
+                 ?[nbr, rel, weight] := out[nbr, rel, weight], *nodes{{id: nbr, label}}, label != '{TOMBSTONE_LABEL}'{passages}\n\
+                 ?[nbr, rel, weight] := inn[nbr, rel, weight], *nodes{{id: nbr, label}}, label != '{TOMBSTONE_LABEL}'{passages}\n\
                  :limit {limit}"
             ),
         };
@@ -728,7 +781,8 @@ impl GraphBackend for CozoBackend {
         // Lista węzłów NIE-tombstone (deterministyczny porządek -> stabilny indeks
         // CSR). Węzły tombstone wypadają z grafu PPR/PageRank.
         let node_rows = self.run_query(&format!(
-            "?[id] := *nodes{{id, label}}, label != '{TOMBSTONE_LABEL}'\n:order id"
+            "?[id] := *nodes{{id, label}}, label != '{TOMBSTONE_LABEL}', \
+             label != '{PASSAGE_LABEL}'\n:order id"
         ))?;
         let ids: Vec<String> = node_rows
             .rows
@@ -740,8 +794,9 @@ impl GraphBackend for CozoBackend {
         // dla lokalności budowy CSR; waga niesiona do CSR pod ważony PPR. Join z
         // `*nodes` po obu końcach wyklucza krawędzie incydentne do tombstone.
         let edge_rows = self.run_query(&format!(
-            "?[src, dst, weight] := *edges{{src, dst, weight, alive}}, alive == true, \
-             *nodes{{id: src, label: ls}}, ls != '{TOMBSTONE_LABEL}', \
+            "?[src, dst, weight] := *edges{{src, dst, weight, alive, props}}, alive == true, \
+             props != '{PENDING_PROPS}', \
+             *nodes{{id: src, label: ls}}, ls != '{TOMBSTONE_LABEL}', ls != '{PASSAGE_LABEL}', \
              *nodes{{id: dst, label: ld}}, ld != '{TOMBSTONE_LABEL}'\n:order src"
         ))?;
         let mut triples: Vec<(String, String, f64)> = Vec::with_capacity(edge_rows.rows.len());

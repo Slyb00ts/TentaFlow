@@ -52,9 +52,7 @@ export const ModelModalities = {
     if (loading && !force) return loading;
     loading = (async () => {
       try {
-        const body = await ApiBinary.action('catalogListRequest', {});
-        const entries = body?.entries ?? [];
-        index = build(entries);
+        index = build(await ApiBinary.list('catalogListRequest', { arrayKey: 'entries' }));
       } catch (_) {
         // No catalog: every port stays enabled. Dimming is help, not a gate —
         // guessing "unsupported" from a failed request would block valid work.
@@ -91,6 +89,16 @@ export const ModelModalities = {
     const e = index?.get(normalise(modelId));
     if (!e) return null;
     return e.reasoning.slice();
+  },
+
+  /// Every reasoning level some model of the catalog declares, in the order
+  /// first met — what an agent may ask for when the model is chosen elsewhere.
+  allReasoningLevels() {
+    const seen = [];
+    for (const e of index?.values() ?? []) {
+      for (const level of e.reasoning) if (!seen.includes(level)) seen.push(level);
+    }
+    return seen;
   },
 
   known(modelId) {

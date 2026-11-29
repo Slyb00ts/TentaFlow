@@ -2472,10 +2472,19 @@ impl ModelRuntimeExecutor {
                 return Err(ExecutorError::Internal(e.to_string()));
             }
         };
-        meta.flow_depth = ctx.flow_stack.len() as u8;
+        // Depth counts the flows ABOVE this one: an ingest a caller started
+        // directly is a top-level run (0), one reached from inside another
+        // flow keeps growing the recursion guard.
+        meta.flow_depth = (ctx.flow_stack.len() as u8).saturating_sub(1);
         meta.addon_id = ctx.addon_id.clone();
         meta.org_id = ctx.org_id.clone();
         meta.nested_in_run = ctx.nested_in_run;
+        // A top-level ingest (a project job, an addon call) is a run of its
+        // own on the Events log: every block's timing, input and output. A
+        // nested one belongs to the run of the flow that reached it.
+        if meta.flow_depth == 0 && !ctx.nested_in_run {
+            meta.record_to_event_log();
+        }
 
         // Blob dokumentu MUSI być skasowany po flow — `put` ląduje w trwałym
         // `CompositeBlobStore`, więc bez `delete` każdy ingest zostawia osierocony
@@ -4376,6 +4385,12 @@ pub(crate) fn flow_outcome_to_ingest_response(
     outcome: crate::flow_engine::envelope::FlowExecutionOutcome,
 ) -> Result<IngestResponse, ExecutorError> {
     use crate::flow_engine::envelope::FlowValue;
+    // The answer block sits on the vector branch, so a flow whose graph branch
+    // failed still carries a complete-looking answer. Reporting that as an
+    // indexed document left a 140-page file "ready" with no graph at all.
+    if let Some(error) = &outcome.error {
+        return Err(ExecutorError::Internal(format!("ingest flow failed: {error}")));
+    }
     let json = match &outcome.final_envelope.payload {
         FlowValue::Json(v) => v.clone(),
         _ => {
@@ -6070,6 +6085,20 @@ mod tests {
             user: None,
             extra: serde_json::Map::new(),
         }
+    }
+
+    #[test]
+    fn an_ingest_flow_that_failed_is_not_an_indexed_document() {
+        let stored = || {
+            outcome_with_payload(crate::flow_engine::envelope::FlowValue::Json(
+                serde_json::json!({"markdown": "", "chunks": 329, "page_count": 140}),
+            ))
+        };
+        assert_eq!(flow_outcome_to_ingest_response(stored()).expect("ok").chunks, 329);
+        let mut failed = stored();
+        failed.error = Some("node 'graph_extract' timeout after 600s".into());
+        let err = flow_outcome_to_ingest_response(failed).expect_err("a failed branch fails the file");
+        assert!(err.to_string().contains("graph_extract"), "{err}");
     }
 
     /// Single-vector outcome trafia do `data[0]` z `index=0`.

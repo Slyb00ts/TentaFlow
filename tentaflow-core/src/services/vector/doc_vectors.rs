@@ -10,10 +10,14 @@
 // that is the reason this module exists; the retrieval quality of both consumers
 // depends on cleanup actually being complete.
 
-use super::backend::{SearchHit, VectorBackend};
+use super::backend::{Fusion, SearchHit, SparseVector, VectorBackend};
 use super::error::{Result, VectorError};
 use super::NamespaceManager;
 use tentaflow_sdk_spec::{FieldValue, Filter};
+
+/// Rank constant of reciprocal rank fusion; 60 is the value the method was
+/// published with and every hybrid search engine defaults to.
+const RRF_RANK_CONSTANT: u32 = 60;
 
 /// Cap on the cleanup query. One document never has more chunks than this, so a
 /// filtered search with this `k` returns all of them.
@@ -57,6 +61,7 @@ pub fn search_namespace(
     scope: &str,
     namespace: &str,
     query: &[f32],
+    words: Option<&SparseVector>,
     top_k: usize,
     filter: Option<&Filter>,
     output_fields: &[String],
@@ -79,7 +84,28 @@ pub fn search_namespace(
         .filter(|name| declared.iter().any(|f| &f.name == *name))
         .cloned()
         .collect();
-    backend.search(query, top_k, filter, &output_fields)
+    let Some(words) = words.filter(|words| !words.indices.is_empty()) else {
+        return backend.search(query, top_k, filter, &output_fields);
+    };
+    // The fused list is ordered by rank, best first, and its scores are fusion
+    // scores (higher = better). Every reader of a hit list expects a metric
+    // DISTANCE, so each hit is given its share of the best score as one.
+    let fused = backend.hybrid_search(
+        query,
+        words,
+        top_k,
+        filter,
+        &output_fields,
+        Fusion::Rrf(RRF_RANK_CONSTANT),
+    )?;
+    let best = fused.iter().map(|hit| hit.score).fold(0.0_f32, f32::max);
+    Ok(fused
+        .into_iter()
+        .map(|mut hit| {
+            hit.score = if best > 0.0 { 1.0 - hit.score / best } else { 1.0 };
+            hit
+        })
+        .collect())
 }
 
 /// Removes every vector of `doc_id` from `backend`.

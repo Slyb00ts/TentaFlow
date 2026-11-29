@@ -22,8 +22,8 @@ args = [
 internal_port = 8000
 
 [requires]
-gpu_memory_gb = 2
-disk_gb = 4
+gpu_memory_gb = 4
+disk_gb = 10
 platforms = ["macos-aarch64"]
 
 [[install_variants]]

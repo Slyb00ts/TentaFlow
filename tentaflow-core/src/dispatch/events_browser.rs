@@ -199,6 +199,21 @@ impl<'a> Names<'a> {
                 // An addon actor is usually the addon's own slug, which is
                 // already a name.
                 .or_else(|| uuid::Uuid::parse_str(id).is_err().then(|| id.to_string())),
+            // A project acting for itself (an ingest job outlives the session
+            // that queued it) is named after the project, never by its id.
+            _ if id.starts_with("project:") => {
+                let project_id = &id["project:".len()..];
+                crate::project_studio::db::pool().ok().and_then(|pool| {
+                    let conn = pool.read().ok()?;
+                    conn.query_row(
+                        "SELECT name FROM projects WHERE project_id = ?1",
+                        rusqlite::params![project_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .ok()
+                    .filter(|name| !name.is_empty())
+                })
+            }
             // System components are named by what they are (`scheduler`, …).
             _ => uuid::Uuid::parse_str(id).is_err().then(|| id.to_string()),
         };

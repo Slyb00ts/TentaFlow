@@ -925,12 +925,162 @@ by id) and `core.project_digest` (folds many summaries into one text of a reques
 may answer `{"overview": true}`, which makes `rag_overview` add a digest of up to 40 files to the context.
 Summaries are keyed by file sha256, so a re-ingest of unchanged content keeps them.
 
-**Chat.** System flow `ps-chat` (fixed UUID, `is_system=1`): trigger → project_knowledge →
-conversation_history → llm streaming. Passages are pushed into `context.system_prompts` as
-fenced DATA with `<<<PASSAGE>>>` delimiters (prompt-injection guard); citations persist in
+**Chat and RAG flows.** A project chat turn runs the project's SEARCH flow by id
+(`project_studio/rag_settings.rs`: settings `rag_search_flow` / `rag_ingest_flow` /
+`project_model`, each falling back to the factory flow or to the flow's alias). The two RAG
+flows (`flows/rag/{ingest,query}.flow.json`, seeded by `seed_platform_rag_flows`) are FACTORY
+flows, not system flows: editable, never overwritten once edited (a row still equal to its
+`<id>-factory` version row follows a new binary's graph), restorable through
+`factory_flow_json`. The search loop is an inline gated region inside the search flow (entry
+`rag_query_seed` carries `loop_max_iterations`, `rag_judge` sets `loop_should_exit`); a region
+that stands BEFORE the stream producer is driven by `executor::run_region_before_producer` —
+walking its members as plain nodes runs one round on the entry's output. Judge and answer are
+`agent` blocks (agents `rag-sedzia`, `rag-odpowiedz`) running the one-call harness flow
+"RAG — wywołanie agenta"; model order is agent model → `meta["project_model"]`
+(`PROJECT_MODEL_META`, stamped by the chat from the project setting, never `meta["model"]`,
+which routing fills with the flow's published name) → the flow's `model_fallback` alias.
+Passages reach the model as fenced DATA (prompt-injection guard); citations persist in
 `conversation_messages.citations_json`. `flows.is_system` (migration 118): system flows are
 non-editable/non-deletable via the protocol, and sync NEVER trusts the wire `is_system` flag
 (coerced to 0) — the local seed is the source of truth.
+
+**Knowledge graph at ingest** (`flow_engine/node_adapters/graph_extract.rs`, block
+`graph_extract`). Two agent steps when `entity_agent_id` is set (`rag-ekstraktor-encji` lists
+entities, `rag-ekstraktor-grafu` relates them with that list in front of it); one step otherwise.
+In two steps a relation whose end the entity step did not name is dropped unless
+`adopt_unlisted_ends`. The block also writes passage nodes (`PASSAGE_LABEL`) and `MENTION_REL`
+edges passage→entity, so an entity without a fact still links a later document, and
+`rag_graph_facts` walks them back to passages. A relation name seen fewer than
+`min_fact_frequency` times in the collection is stored with `PENDING_PROPS` and stays invisible
+to `neighbors`/`export_edges`/the snapshot until `apply_frequency_gate` (run after every write)
+promotes it. The default is 1 (gate off): in a small collection the gate hid exactly the
+precisely named facts ("P2P — oparty jest na → iroh") and kept the generic ones; raise it for
+large corpora. Graph code and its tests compile only with `--features graph`, which a default
+`cargo test -p tentaflow-core --lib` does NOT enable.
+
+**Graph conflicts** (`graph_conflicts.rs`, block `graph_conflicts`, after `graph_extract`) is the
+MemGraphRAG curation step. Candidates are found without a model: facts in use that share source
+and relation but differ in target (`GraphManager::contested_facts`). One call of the detection
+agent (`rag-wykrywacz-konfliktow`) per group; only a conflict it calls hard, of kind
+mutual/temporal/granularity and at `min_confidence` or above goes to the resolution agent
+(`rag-arbiter-konfliktow`), which gets each fact with the fragments of its own documents and
+rules kept / discarded / modified (a new relation carrying time or granularity). A ruled fact
+carries `JUDGED_PROPS`, so a group is judged again only when a new fact joins it; the frequency
+gate leaves such props alone. A reply that discards every contested fact is treated as unresolved.
+
+**Parallel branches.** In the ingest flow the graph branch (`graph_extract` → `graph_conflicts`
+→ `graph_fact_vectors`) runs beside `embed` → `store`. A flow with several leaves names its
+answer with a `flow_result` block (`pick_final_envelope` prefers it over "the block that ran
+last", which depends on branch lengths); in the ingest flow it hangs on `store`
+(`rag_ingest_flow_answers_with_the_store_output`). In the search flow `embeddings` fans out to the
+vector branch and to `rag_graph_seed` → `rag_graph_facts`; `execute_subdag` runs members of a
+loop round as soon as their inputs exist, and `rag_accumulate` (exempt from R4) joins both:
+`rag_graph_facts` only reports its round under `META_GRAPH_ROUND`, `fuse_graph_round` keeps the
+totals across rounds and consumes that key.
+
+**Footnotes** (`project_studio/citations.rs`). The context numbers every fragment in one list —
+vector hits and the fragments the graph branch reached (`graph_round_citations`) alike — under a
+header whose only bracketed text is the label (`=== Fragment [F2] — plik: … ===`); a model
+copies whatever else stands in brackets there as a "citation", and the label carries a letter
+because a bare number is also what a numbered list in the text looks like (a model cited `[6]`
+for list item 6 in a context of five fragments). The stored answer shows plain `[n]`. Before a chat answer is stored,
+`settle` checks each bracketed reference (`[F2]`, `[F2, F5]`, or a bare number) against the
+fragments the model was given: a number outside the list is removed, a reference by file name becomes its number, `[robot]`-style text
+and markdown links are left alone. The stored `citations_json` holds only the cited fragments,
+each with its number under `n`, and the `citations` stream chunk carries the corrected text.
+
+**Figures of an answer** (`citations::confirm_figures`). After the footnotes are settled the chat
+reads every figure of the answer (amounts with their thousands grouping, rates, years, article
+numbers; single digits, list markers and footnotes excepted) and looks for it in the fragments the
+model was given and in the question. One that stands in neither replaces the whole answer with
+the `unconfirmed_notice` of the search flow's `rag_finalize` block (carried in
+`meta["rag_unconfirmed_notice"]`; empty = no check). It needs no model, and it is what catches a
+model answering from memory with the right fragment in front of it.
+
+**Answer check** (blocks `rag_answer_check` → agent `rag-weryfikator-odpowiedzi` →
+`rag_answer_verdict`, hanging on the answer agent's `text` port). The verifier reads the finished
+answer beside only the fragments it cites and rejects a claim whose fragment says something else or
+comes from another document than the question names; a rejected answer is replaced by the check
+block's `rejected_notice` (`meta["rag_answer_rejected"]`, applied by the chat after the figure
+check), an unreadable verdict changes nothing. The factory notice quotes the answer (`{answer}`) under
+a warning: replacing it outright refused every overview and summary question, where one detail
+without a fragment behind it is normal. A notice without `{answer}` is the strict mode. On saved answers it caught every wrong one and also
+rejected two correct ones of fourteen — the price of "right or says it does not know". These blocks
+run AFTER the stream: `executor::run_post_producer_nodes` runs every blocking node behind the
+producer (not `output`, not the stream chain) for a region producer and for a plain one alike, and
+the plain path adds the `meta` of the last of them to the outcome's envelope.
+
+**Search plan** (agent `rag-planista` → block `rag_plan`, before the loop). The planner reads the
+question and returns `{"overview", "queries"}`; `rag_plan` restores the question from the flow's
+initial envelope (the agent replaced the payload) and queues the queries in
+`meta["rag_planned_queries"]`. `rag_judge` searches them, one per round, before its own verdict may
+end the loop. `overview: true` puts the file digest into round one and plans no extra search. A
+condition block cannot skip the judge on those rounds: `execute_subdag` does not route by active
+ports, so every block of a loop region runs every round.
+
+**Repair round** (the row of `repair_*` blocks behind `rag_answer_verdict`). A rejection of an
+answer no longer than the verdict block's `repair_max_answer_chars` leaves
+`meta["rag_rejected_reason"]` and a search query (the verifier's `query`, else the question); the
+`condition` behind it opens a second pass built from the SAME block types — seed, embeddings,
+vector, reranker, accumulate, finalize (its `retry_note` tells the model what was rejected),
+history, answer agent, check, verifier, verdict. The second `rag_answer_check` sees the earlier
+reason and stores its input as `meta["rag_answer_repaired"]`, which the chat settles and stores in
+place of the streamed text. A `condition` on `rag_overview_done` skips the whole check for an
+answer written from the file overview.
+
+**Flow runs on the Events log.** Every block reports start, end and input/output — members of a
+loop round too, once per round (`execute_subdag`); the region's entry is the exception, its id
+already spans the region. A model call a block makes by itself (`graph_extract::ask`, used by
+`graph_conflicts` as well) is a step of its own, id `<block>/<what>#<n>`. A top-level ingest is
+recorded because `execute_ingest` gives it `flow_depth` 0 (`begin_run` skips depth > 0). The
+timeline pairs step rows by NODE ID, not by type, and a failed step keeps no duration.
+
+**Word search** (`services/vector/lexical.rs`). The `store` block writes a sparse BM25 vector
+beside every fragment's embedding and `vector` op `search` with `lexical: true` fuses both lists
+by RRF (`doc_vectors::search_namespace`, which turns the fusion score into the distance every
+reader of a hit list expects). Dense search alone did not put a tax-scale table among the first
+50 of 388 fragments of two statutes. The backend keeps no corpus statistics, so IDF is taken
+over the fragments of ONE document and baked into the stored weights; a question carries plain
+term weights. A collection has the sparse field from its creation or never: `store` replaces a
+namespace created without it only once it holds nothing, so an older project gains word search
+when all of its sources are removed and added again, and until then is searched by meaning only.
+An ingest flow whose graph branch failed is a failed file (`flow_outcome_to_ingest_response`):
+the answer block sits on the vector branch and would otherwise report a complete document.
+`graph_extract`, `graph_conflicts` and `graph_fact_vectors` declare `timeout_secs`, because
+they call a model per batch and the 600 s block floor cut a 140-page document in half.
+
+**Fragments and their place** (`services/document/outline.rs`, block `chunk` with `context`).
+The outline is read from the text (title, chapter words, `Art. N` / `§ N`, numbered and lettered
+items that open a sub-list; quoted wording is content, with recovery when the extraction lost a
+closing quote). `outline::split` gives every provision — an article, or an item that opens
+a sub-list — a fragment of its own (plain items and lettered sub-items stay with it, a heading that
+only introduces its list goes with the first provision, a longer one is cut by sentences) and every
+fragment starts with one `# A › B › C` line. A fragment is named and embedded for what it starts
+with: two provisions sharing one hid the tax scale and the entry-into-force article from both the
+search and the reranker. `lexical.rs` gives the terms of that line a weight floor, because the
+per-document IDF takes a document's own title to zero. PDF text (`rasterize.rs`) drops running
+headers/footers and lays glyph columns out as `| a | b | c |` rows; a flattened table was misread.
+The reranker block's `keep_top` keeps the first K hits of the search order whatever the model
+scores. The Qwen3 reranker bundle carries its own instruction: the model card's "web search"
+one scored 34 of 50 same-topic fragments at 0.9 or above.
+
+**Fact vectors** (`graph_fact_vectors.rs`). Every fact in use has one vector in the caller's
+namespace `facts` (the sentence "source relation target", id = `fact_ref_id`), written at
+ingest for facts that lack one (`has_ref`), so an upgrade backfills on the next document.
+`rag_graph_seed` takes the question's EMBEDDING as payload, searches that namespace and seeds
+the walk with the entities of the matched facts ahead of exact entity names from the question;
+`rag_graph_facts` puts the matched facts first after checking each with `fact_in_use`. The
+vector store cannot be listed, so nothing removes a vector when its fact is discarded or its
+document deleted — the read that meets a stale vector deletes it.
+
+**Gemma prompt format** (`routing/chat_template.rs`) writes `<bos>` itself — the MLX tokenizer
+does not add it to an already formatted prompt, and a 12B without it reads a fraction of the
+input — and opens the answer with the empty reasoning channel when the model's own
+`chat_template.jinja` does (`closed_thought`). The MLX bridge takes `repeat_penalty` from core
+(service `default_repeat_penalty`, 1.0 = off; a fixed penalty cut JSON lists short), masks the
+model's `suppress_tokens` and strips the `soc_token`…`eoc_token` channel from the answer. mlx-swift
+(PrismML fork) and mlx-swift-lm are pinned as a pair in FOUR places: `MLXBridge`, `KokoroBridge`,
+`vendor/MisakiSwift` and the iOS Xcode project.
 
 **Agent generation** (`generation.rs`) does NOT parse a "return JSON" answer — the agent writes
 through a DURABLE SINK, builtin `core.project_case_save`. The target project/generation is not a
@@ -1130,6 +1280,17 @@ contract and the `native-libs` artifact mapping, so we can use upstream features
   `stream_stall_timeout_secs`, default 60 s) is a DELIVERY-PROGRESS deadline: a slot whose
   `pending` never shrinks (consumer alive but mute) is force-released with `FinishReason::Error`,
   so exhausting `queue_capacity` cannot silently wedge admission.
+- **Several embedded LLMs stay resident at once.** `InferenceManager` is a registry keyed by the
+  model name the router resolves (preset id or repo), one engine instance per model, and
+  `LocalInferenceHandler` picks the engine by `request.model` — never "the active one": with a
+  single shared engine a second deploy replaced the first model while its name stayed routable,
+  and requests for it were answered by the newcomer. Stop/eviction release one model by name
+  (`embedded_llm_model_name` derives it from the service row). The MLX Swift bridge is one object
+  holding every loaded LLM keyed by model DIRECTORY, so `unload`/`generate`/`modelInfo` carry the
+  path; that C signature lives in five places that must agree: `mlx_swift_bridge.rs`, both
+  `mlx_swift_init.rs`, `MLXBridge.swift`, and iOS `MLXSwiftEngine.swift` + the bridging header.
+  MLX generations are serialized across models (MLX's memory limit is process-global) and a
+  model's `memory_budget_mb` is its own: the bridge adds the weights of the other resident LLMs.
 - `inference/llamacpp.rs` (`LlamaCppEngine`) plugs the engine into core. The engine lives in
   `RwLock<Option<Arc<LlamaEngine>>>`; `generate`/`generate_stream` take a SHORT read lock, clone
   the `Arc` and release it BEFORE `submit` — no lock is ever held during generation. Core

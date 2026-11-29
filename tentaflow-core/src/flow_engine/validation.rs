@@ -570,6 +570,11 @@ pub fn validate(
         if node.node_type == "combine" {
             continue;
         }
+        // `rag_accumulate` collects one search round: the vector branch and the
+        // graph branch leave the round's entry side by side and meet here.
+        if node.node_type == "rag_accumulate" {
+            continue;
+        }
         // `text_extract` stoi na fan-inie z `document_router`: zbiera krawędzie z
         // portów `text` ORAZ `unknown`, ale router aktywuje DOKŁADNIE jeden port
         // (lustro combine), więc w runtime zawsze żyje co najwyżej jedna krawędź.

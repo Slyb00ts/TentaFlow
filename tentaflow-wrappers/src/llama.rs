@@ -1074,6 +1074,54 @@ fn model_meta_value(model: *const sys::llama_model, idx: i32) -> Option<String> 
     })
 }
 
+/// Renders `messages` (role, content) with the chat template stored in the
+/// model. `Ok(None)` means the GGUF carries no template. The result holds
+/// special tokens, so it is tokenized with `parse_special = true`.
+#[cfg(feature = "llama")]
+pub(crate) fn render_chat(
+    model: *const sys::llama_model,
+    messages: &[(String, String)],
+    enable_thinking: bool,
+) -> Result<Option<String>, LlamaError> {
+    let to_c = |text: &str| std::ffi::CString::new(text.replace('\0', ""));
+    let failed = || LlamaError::LoadFailed("chat template rendering failed".to_string());
+    let roles: Vec<std::ffi::CString> = messages
+        .iter()
+        .map(|(role, _)| to_c(role))
+        .collect::<Result<_, _>>()
+        .map_err(|_| failed())?;
+    let contents: Vec<std::ffi::CString> = messages
+        .iter()
+        .map(|(_, content)| to_c(content))
+        .collect::<Result<_, _>>()
+        .map_err(|_| failed())?;
+    let role_ptrs: Vec<*const c_char> = roles.iter().map(|s| s.as_ptr()).collect();
+    let content_ptrs: Vec<*const c_char> = contents.iter().map(|s| s.as_ptr()).collect();
+
+    let mut out: *mut c_char = std::ptr::null_mut();
+    let status = unsafe {
+        sys::llama_rs_chat_render(
+            model,
+            role_ptrs.as_ptr().cast_mut(),
+            content_ptrs.as_ptr().cast_mut(),
+            messages.len(),
+            enable_thinking,
+            &mut out,
+        )
+    };
+    if status != 0 {
+        return Err(failed());
+    }
+    if out.is_null() {
+        return Ok(None);
+    }
+    let prompt = unsafe { CStr::from_ptr(out) }
+        .to_string_lossy()
+        .into_owned();
+    unsafe { sys::llama_rs_string_free(out) };
+    Ok(Some(prompt))
+}
+
 /// A named chat template stored in the GGUF (`tokenizer.chat_template.<name>`).
 #[cfg(feature = "llama")]
 fn model_chat_template(model: *const sys::llama_model, name: &str) -> Option<String> {

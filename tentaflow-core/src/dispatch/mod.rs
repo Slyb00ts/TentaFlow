@@ -1963,6 +1963,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Ps::ProjectLifecycleResult { .. } => "ProjectStudioProjectLifecycleResult",
                 Ps::ProjectScopePreviewRequest { .. } => "ProjectStudioProjectScopePreviewRequest",
                 Ps::ProjectScopePreviewResponse { .. } => "ProjectStudioProjectScopePreviewResponse",
+                Ps::KnowledgeGraphRequest { .. } => "ProjectStudioKnowledgeGraphRequest",
+                Ps::KnowledgeGraphResponse { .. } => "ProjectStudioKnowledgeGraphResponse",
                 Ps::TaskNotPursuedRequest { .. } => "ProjectStudioTaskNotPursuedRequest",
                 Ps::TaskNotPursuedResult { .. } => "ProjectStudioTaskNotPursuedResult",
                 Ps::TaskTransferPreviewRequest { .. } => "ProjectStudioTaskTransferPreviewRequest",

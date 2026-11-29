@@ -1306,9 +1306,9 @@ mod tests {
         let mut env = FlowEnvelope::empty();
         env.meta.insert("model".into(), json!("core:rag-query"));
         env.meta
-            .insert("rag_answer_model".into(), json!("projekt-llm"));
+            .insert("project_model".into(), json!("projekt-llm"));
         let n = node(json!({
-            "model_meta_key": "rag_answer_model",
+            "model_meta_key": "project_model",
             "model_fallback": "rag-llm"
         }));
         assert_eq!(LlmNodeAdapter::pick_model(&n, &env).unwrap(), "projekt-llm");
@@ -1320,7 +1320,7 @@ mod tests {
         let mut env = FlowEnvelope::empty();
         env.meta.insert("model".into(), json!("core:rag-query"));
         let n = node(json!({
-            "model_meta_key": "rag_answer_model",
+            "model_meta_key": "project_model",
             "model_fallback": "rag-llm"
         }));
         assert_eq!(LlmNodeAdapter::pick_model(&n, &env).unwrap(), "rag-llm");

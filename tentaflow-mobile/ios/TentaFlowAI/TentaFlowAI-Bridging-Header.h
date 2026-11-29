@@ -66,15 +66,17 @@ typedef void (*tentaflow_token_callback_t)(
 // Callback: zaladuj model z podanej sciezki. Zwraca 0=OK, <0=blad
 typedef int (*tentaflow_load_model_fn_t)(const char* model_path, void* context);
 
-// Callback: wyladuj model
-typedef void (*tentaflow_unload_model_fn_t)(void* context);
+// Callback: wyladuj model zaladowany z `model_path` (pozostale zostaja)
+typedef void (*tentaflow_unload_model_fn_t)(const char* model_path, void* context);
 
 // Callback: generuj tekst z tokenami streamowanymi przez token_callback
 typedef int (*tentaflow_generate_fn_t)(
+    const char* model_path,
     const char* prompt,
     int max_tokens,
     float temperature,
     float top_p,
+    float repeat_penalty,
     int max_context_tokens,
     int memory_budget_mb,
     tentaflow_token_callback_t token_callback,
@@ -83,7 +85,7 @@ typedef int (*tentaflow_generate_fn_t)(
 );
 
 // Callback: pobierz info o modelu jako JSON C string (caller musi zwolnic przez free())
-typedef char* (*tentaflow_model_info_fn_t)(void* context);
+typedef char* (*tentaflow_model_info_fn_t)(const char* model_path, void* context);
 
 // Rejestracja callbackow MLX — wywolywane z Swift przy starcie aplikacji
 void tentaflow_register_mlx_swift(

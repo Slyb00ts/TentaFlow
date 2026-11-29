@@ -187,15 +187,6 @@ impl ToolExecNodeAdapter {
         Self { service }
     }
 
-    fn config_usize(node: &FlowNode, key: &str, default: usize) -> usize {
-        node.config
-            .get(key)
-            .and_then(|v| v.as_u64())
-            .map(|n| n as usize)
-            .filter(|n| *n > 0)
-            .unwrap_or(default)
-    }
-
     /// Pulls the tool_calls off the last assistant message (the turn the model
     /// just produced). Returns an empty slice when the last message has none —
     /// that is the run's "final response, no more tools" signal.
@@ -1217,9 +1208,9 @@ impl NodeAdapter for ToolExecNodeAdapter {
             .ok_or_else(|| anyhow!("tool_exec: AgentService slot not wired"))?;
 
         let max_result_chars =
-            Self::config_usize(node, "max_result_chars", DEFAULT_MAX_RESULT_CHARS);
+            super::setting_usize(node, "max_result_chars", DEFAULT_MAX_RESULT_CHARS, 1, usize::MAX);
         let max_tool_calls =
-            Self::config_usize(node, "max_tool_calls_per_iteration", DEFAULT_MAX_TOOL_CALLS);
+            super::setting_usize(node, "max_tool_calls_per_iteration", DEFAULT_MAX_TOOL_CALLS, 1, usize::MAX);
 
         let mut out: FlowEnvelope = (**envelope).clone();
         let mut calls = Self::last_assistant_tool_calls(envelope);
@@ -1328,14 +1319,10 @@ impl NodeAdapter for ToolExecNodeAdapter {
         // Read once per turn: the grouping below asks about every call, and the
         // catalog is a clone of the whole registry.
         let addon_tools = service.addon_tool_catalog();
-        let max_parallel = Self::config_usize(
-            node,
-            "max_parallel_tool_calls",
-            DEFAULT_MAX_PARALLEL_TOOL_CALLS,
-        )
+        let max_parallel = super::setting_usize(node, "max_parallel_tool_calls", DEFAULT_MAX_PARALLEL_TOOL_CALLS, 1, usize::MAX)
         .max(1);
         let tool_budget = Duration::from_secs(
-            Self::config_usize(node, "tool_timeout_secs", DEFAULT_TOOL_TIMEOUT_SECS).max(1) as u64,
+            super::setting_usize(node, "tool_timeout_secs", DEFAULT_TOOL_TIMEOUT_SECS, 1, usize::MAX).max(1) as u64,
         );
         let mut idx = 0usize;
         while idx < calls.len() {

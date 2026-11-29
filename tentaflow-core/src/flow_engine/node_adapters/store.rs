@@ -314,6 +314,46 @@ impl NodeAdapter for StoreNodeAdapter {
             Err(e) => return Err(anyhow!("store: cleanup-then-reingest: {e}")),
         }
 
+        // Word search rides on sparse vectors, and a collection either has the
+        // sparse field from its creation or never. A namespace made before word
+        // search existed is replaced the moment it holds nothing (its last
+        // document was just withdrawn above); while other documents live in it,
+        // this one is stored the old way and found by meaning only.
+        let lexical = node
+            .config
+            .get("lexical")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let sparse = match ctx
+            .vectors
+            .stores_sparse(&org, addon, &namespace)
+            .map_err(|e| anyhow!("store: {e}"))?
+        {
+            Some(stored) if stored == lexical => stored,
+            Some(stored) => {
+                let empty = ctx
+                    .vectors
+                    .get(&org, addon, &namespace)
+                    .map(|backend| backend.count() == 0)
+                    .map_err(|e| anyhow!("store: {e}"))?;
+                if empty {
+                    ctx.vectors
+                        .delete_namespace(&org, addon, &namespace)
+                        .map_err(|e| anyhow!("store: recreating the namespace: {e}"))?;
+                    lexical
+                } else {
+                    stored
+                }
+            }
+            None => lexical,
+        };
+        let word_vectors = if sparse {
+            let texts: Vec<&str> = prepared.iter().map(|chunk| chunk.text.as_str()).collect();
+            crate::services::vector::lexical::encode_passages(&texts)
+        } else {
+            Vec::new()
+        };
+
         // Faza 2: zapis. Cały dokument idzie JEDNYM batched upsertem — zvec buduje
         // graf HNSW znacznie taniej z N doków naraz niż z N pojedynczych insertów
         // (pojedyncze insert+flush per chunk to anty-wzorzec: ~100-150 s na
@@ -365,11 +405,12 @@ impl NodeAdapter for StoreNodeAdapter {
         let items: Vec<UpsertItem<'_>> = prepared
             .iter()
             .zip(fields_per_chunk.iter())
-            .map(|(chunk, fields)| UpsertItem {
+            .enumerate()
+            .map(|(position, (chunk, fields))| UpsertItem {
                 ref_id: chunk.ref_id,
                 vector: &chunk.vector,
                 fields: fields.as_slice(),
-                sparse: None,
+                sparse: word_vectors.get(position),
             })
             .collect();
 
@@ -380,7 +421,7 @@ impl NodeAdapter for StoreNodeAdapter {
             dim,
             metric,
             &field_specs,
-            false,
+            sparse,
             &items,
             ctx.vector_home.as_deref(),
         ) {

@@ -110,6 +110,7 @@ pub fn search(
         &scope,
         ingest::VECTOR_NAMESPACE,
         query_vec,
+        None,
         top_k,
         filter.as_ref(),
         &output_fields,

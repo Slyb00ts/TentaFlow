@@ -10,6 +10,10 @@
 //         MLXBridge_modelInfo
 //       Plus akcesor `MLXBridge_getContext` zwracajacy pointer na singleton
 //       silnika — Rust przekazuje go jako `context` do callbackow.
+//
+//       The engine keeps several LLMs resident, keyed by model directory:
+//       load adds one, unload releases one, and generate/modelInfo name the
+//       model they address.
 // =============================================================================
 
 import Foundation
@@ -28,13 +32,123 @@ public final class MLXBridgeEngine: @unchecked Sendable {
     /// Globalny singleton — Swift gwarantuje thread-safe lazy init.
     public static let shared = MLXBridgeEngine()
 
-    private var modelContainer: ModelContainer?
-    private var modelPath: String?
+    /// One resident LLM. `weightBytes` is what loading it added to MLX's
+    /// active memory, so a generation can tell its own model from the others.
+    private struct LoadedLLM {
+        let container: ModelContainer
+        let weightBytes: Int
+        let outputRules: OutputRules
+    }
+
+    /// What a model's own files say about its output, beyond the weights.
+    private struct OutputRules {
+        /// Token ids the model must never produce (`suppress_tokens` in
+        /// `generation_config.json`). Gemma 4 12B lists its image/audio closing
+        /// markers there; sampled freely they land mid-sentence and replace the
+        /// word that belonged in that place.
+        var suppressedTokens: [Int] = []
+        /// Markers around the model's reasoning: `soc_token` / `eoc_token` of
+        /// `tokenizer_config.json`, or `<think>` / `</think>` when the model's
+        /// chat template writes those. Text between them is not part of the
+        /// answer.
+        var channelOpen: String?
+        var channelClose: String?
+
+        static func read(from directory: URL) -> OutputRules {
+            func object(_ file: String) -> [String: Any] {
+                guard let data = try? Data(contentsOf: directory.appending(component: file)),
+                    let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                else { return [:] }
+                return json
+            }
+            var rules = OutputRules()
+            rules.suppressedTokens = object("generation_config.json")["suppress_tokens"] as? [Int] ?? []
+            let tokenizer = object("tokenizer_config.json")
+            rules.channelOpen = tokenizer["soc_token"] as? String
+            rules.channelClose = tokenizer["eoc_token"] as? String
+            if rules.channelOpen == nil {
+                let template =
+                    (try? String(contentsOf: directory.appending(component: "chat_template.jinja"), encoding: .utf8))
+                    ?? tokenizer["chat_template"] as? String ?? ""
+                if template.contains(Self.thinkOpen), template.contains(Self.thinkClose) {
+                    rules.channelOpen = Self.thinkOpen
+                    rules.channelClose = Self.thinkClose
+                }
+            }
+            return rules
+        }
+
+        private static let thinkOpen = "<think>"
+        private static let thinkClose = "</think>"
+
+        /// A template that switches reasoning on ends the prompt with the
+        /// opening marker, so the generated text starts inside the reasoning.
+        func opensReasoning(prompt: String) -> Bool {
+            guard let open = channelOpen, !open.isEmpty else { return false }
+            return prompt.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(open)
+        }
+
+        /// `text` without its reasoning channel: closed channels are cut out,
+        /// and an open one hides everything after its marker until it closes.
+        func answer(in text: String, startsInReasoning: Bool) -> String {
+            guard let open = channelOpen, let close = channelClose, !open.isEmpty, !close.isEmpty
+            else { return text }
+            var rest = Substring(text)
+            var visible = ""
+            if startsInReasoning {
+                guard let end = rest.range(of: close) else { return visible }
+                rest = rest[end.upperBound...]
+            }
+            while let start = rest.range(of: open) {
+                visible += rest[..<start.lowerBound]
+                guard let end = rest.range(of: close, range: start.upperBound..<rest.endIndex)
+                else { return visible }
+                rest = rest[end.upperBound...]
+            }
+            return visible + rest
+        }
+    }
+
+    /// Applies the usual sampling penalties, then rules out the tokens the
+    /// model's generation config forbids.
+    private struct SuppressTokensProcessor: LogitProcessor {
+        var base: LogitProcessor?
+        let indices: MLXArray
+        let floor: MLXArray
+
+        init(base: LogitProcessor?, tokens: [Int]) {
+            self.base = base
+            indices = MLXArray(tokens.map { UInt32($0) })[.newAxis, 0...]
+            floor = MLXArray(Array(repeating: -Float.infinity, count: tokens.count))[.newAxis, 0...]
+        }
+
+        mutating func prompt(_ prompt: MLXArray) {
+            base?.prompt(prompt)
+        }
+
+        func process(logits: MLXArray) -> MLXArray {
+            let logits = base?.process(logits: logits) ?? logits
+            return putAlong(logits, indices, values: floor.asType(logits.dtype), axis: -1)
+        }
+
+        mutating func didSample(token: MLXArray) {
+            base?.didSample(token: token)
+        }
+    }
+
+    /// Resident LLMs keyed by model directory. Guarded by `stateLock`: loads,
+    /// unloads and generations arrive on different Rust threads.
+    private var llmModels: [String: LoadedLLM] = [:]
+    private let stateLock = NSLock()
+    /// One generation at a time across all models: MLX's memory limit is
+    /// process-global, and the per-generation guard measures global memory.
+    private let generationLock = NSLock()
 
     /// Kontener modelu embeddingow (osobny od LLM — moga wspolistniec).
     /// Ladowany przez `loadModel` gdy katalog ma `1_Pooling/config.json`
     /// (sentence-transformers, np. jina-embeddings-v5 / Qwen3-Embedding).
     private var embedderContainer: EmbedderModelContainer?
+    private var embedderModelPath: String?
 
     /// Kontener rerankera — ODDZIELNY od embeddera. Embedder (jina-embed-mlx)
     /// i reranker (jina-reranker-v3-mlx) sa osobnymi embedded serwisami i oba
@@ -80,13 +194,14 @@ public final class MLXBridgeEngine: @unchecked Sendable {
 
         let semaphore = DispatchSemaphore(value: 0)
         var success = false
+        let activeBefore = MLX.GPU.snapshot().activeMemory
 
         Task {
             do {
                 let config = ModelConfiguration(directory: url)
                 // 3.x odpial tokenizer/downloader: makra MLXHuggingFace wstrzykuja
                 // HubApi (HuggingFace) i loader tokenizera (Tokenizers).
-                self.modelContainer = try await LLMModelFactory.shared.loadContainer(
+                let container = try await LLMModelFactory.shared.loadContainer(
                     from: #hubDownloader(),
                     using: #huggingFaceTokenizerLoader(),
                     configuration: config
@@ -96,9 +211,15 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                         print("[MLXBridge] Ladowanie: \(pct)%")
                     }
                 }
-                self.modelPath = path
+                let weightBytes = max(0, MLX.GPU.snapshot().activeMemory - activeBefore)
+                self.stateLock.lock()
+                self.llmModels[path] = LoadedLLM(
+                    container: container, weightBytes: weightBytes,
+                    outputRules: OutputRules.read(from: url))
+                let resident = self.llmModels.count
+                self.stateLock.unlock()
                 success = true
-                print("[MLXBridge] Model zaladowany pomyslnie")
+                print("[MLXBridge] Model zaladowany pomyslnie (\(weightBytes / (1024 * 1024)) MB, rezydentnych LLM: \(resident))")
             } catch {
                 print("[MLXBridge] Blad ladowania: \(error)")
                 success = false
@@ -110,16 +231,26 @@ public final class MLXBridgeEngine: @unchecked Sendable {
         return success
     }
 
-    /// Wyladowuje model z pamieci (LLM i embedder).
-    public func unloadModel() {
-        print("[MLXBridge] Wyladowywanie modelu")
-        modelContainer = nil
-        embedderContainer = nil
-        rerankerContainer = nil
-        rerankerModelPath = nil
-        rerankProjector = nil
-        rerankModelDir = nil
-        modelPath = nil
+    /// Releases the model loaded from `path` — an LLM, the embedder or the
+    /// reranker — and leaves every other resident model untouched.
+    public func unloadModel(path: String) {
+        print("[MLXBridge] Wyladowywanie modelu: \(path)")
+        stateLock.lock()
+        llmModels.removeValue(forKey: path)
+        if embedderModelPath == path {
+            embedderContainer = nil
+            embedderModelPath = nil
+        }
+        if rerankerModelPath == path {
+            rerankerContainer = nil
+            rerankerModelPath = nil
+            rerankProjector = nil
+            rerankModelDir = nil
+        }
+        stateLock.unlock()
+        // Freed buffers stay in MLX's cache for reuse; without this a model
+        // swap keeps the old model's memory until something else needs it.
+        MLX.GPU.clearCache()
     }
 
     /// Wymusza zaladowanie modelu embeddingow przez EmbedderModelFactory,
@@ -205,7 +336,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                     self.rerankerModelPath = path
                 } else {
                     self.embedderContainer = container
-                    self.modelPath = path
+                    self.embedderModelPath = path
                 }
                 success = true
                 print("[MLXBridge] Model embeddingow zaladowany")
@@ -330,10 +461,12 @@ public final class MLXBridgeEngine: @unchecked Sendable {
     /// kontekst (guard przerwal zanim doszlo do OOM). maxContextTokens=0 i
     /// memoryBudgetMB=0 wylaczaja odpowiednie limity (zachowanie jak wczesniej).
     public func generate(
+        modelPath: String,
         prompt: String,
         maxTokens: Int,
         temperature: Float,
         topP: Float,
+        repeatPenalty: Float,
         maxContextTokens: Int,
         memoryBudgetMB: Int,
         // (text, isFinal, promptTokens, completionTokens, prefillTps, decodeTps).
@@ -342,12 +475,23 @@ public final class MLXBridgeEngine: @unchecked Sendable {
         // (GenerateCompletionInfo), nie z wall-clock TTFT.
         tokenCallback: @escaping (String, Bool, Int, Int, Double, Double) -> Void
     ) -> Int32 {
-        guard let container = modelContainer else {
-            print("[MLXBridge] Brak zaladowanego modelu")
+        // Queue behind a running generation BEFORE resolving the model, so
+        // the foreign-memory figure below describes this generation's turn.
+        generationLock.lock()
+        defer { generationLock.unlock() }
+
+        stateLock.lock()
+        let loaded = llmModels[modelPath]
+        let foreignBytes = llmModels
+            .filter { $0.key != modelPath }
+            .reduce(0) { $0 + $1.value.weightBytes }
+        stateLock.unlock()
+        guard let container = loaded?.container, let outputRules = loaded?.outputRules else {
+            print("[MLXBridge] Model nie jest zaladowany: \(modelPath)")
             return -1
         }
 
-        print("[MLXBridge] Generowanie: max_tokens=\(maxTokens), temp=\(temperature), topP=\(topP), maxCtx=\(maxContextTokens), budgetMB=\(memoryBudgetMB)")
+        print("[MLXBridge] Generowanie: max_tokens=\(maxTokens), temp=\(temperature), topP=\(topP), repeatPenalty=\(repeatPenalty), maxCtx=\(maxContextTokens), budgetMB=\(memoryBudgetMB)")
         print("[MLXBridge] Prompt (\(prompt.count) znakow): \(prompt.prefix(200))")
 
         // Limit pamieci MLX z relaxed:true: pozwala MLX zwalniac cache/eviction
@@ -356,7 +500,12 @@ public final class MLXBridgeEngine: @unchecked Sendable {
         // suma wag + KV moze przekroczyc budzet — relaxed:false ubilby proces.
         // Budzet egzekwuje czysto miekki straznik snapshotu w callbacku tokenow
         // (zwraca .stop -> kod -10), wiec nie potrzebujemy twardego trapa.
-        let budgetBytes = memoryBudgetMB > 0 ? memoryBudgetMB * 1024 * 1024 : 0
+        //
+        // The budget belongs to THIS model, while MLX's limit and snapshot are
+        // process-global, so the weights of the other resident LLMs are added
+        // on top: otherwise a second resident model would eat the first one's
+        // budget and every generation would stop with "out of memory".
+        let budgetBytes = memoryBudgetMB > 0 ? memoryBudgetMB * 1024 * 1024 + foreignBytes : 0
         if budgetBytes > 0 {
             MLX.GPU.set(memoryLimit: budgetBytes, relaxed: true)
         }
@@ -364,13 +513,13 @@ public final class MLXBridgeEngine: @unchecked Sendable {
         let semaphore = DispatchSemaphore(value: 0)
         var resultCode: Int32 = -1
 
-        // Bielik 4-bit (i ogolnie male instruct modele) bez `repetitionPenalty`
-        // wpadaja w pętle po 200+ tokenach. Conservative default 1.1 z context
-        // size 20 jest standardem dla mlx-swift LLMEval i nie psuje koherencji.
+        // The penalty is the caller's (service `default_repeat_penalty`), off at
+        // 1.0: applied to every model it cut JSON lists short (quotes and
+        // braces recur within the window) and broke inflected words apart.
         let parameters = GenerateParameters(
             temperature: temperature,
             topP: topP,
-            repetitionPenalty: 1.1,
+            repetitionPenalty: repeatPenalty > 0 && repeatPenalty != 1 ? repeatPenalty : nil,
             repetitionContextSize: 20
         )
 
@@ -388,19 +537,26 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                     let inputTokens = MLXArray(tokenIds)
                     let input = LMInput(tokens: inputTokens)
 
-                    let stopStrings = ["<|im_end|>", "<|endoftext|>", "</s>"]
+                    let stopStrings = ["<|im_end|>", "<|endoftext|>", "</s>", "<turn|>"]
 
                     // Flaga OOM w scope `perform` (jak `lastOutput`) — unika
                     // mutacji zmiennej func-scope w @Sendable token-closure.
                     var lastOutput = ""
+                    let startsInReasoning = outputRules.opensReasoning(prompt: prompt)
                     var memExceeded = false
                     // Licznik wygenerowanych tokenow (perform-scope, jak lastOutput)
                     // — mutowany w @Sendable token-closure, zwracany na koncu.
                     var genCount = 0
-                    let info = try MLXLMCommon.generate(
-                        input: input,
-                        parameters: parameters,
-                        context: context
+                    let processor: LogitProcessor? =
+                        outputRules.suppressedTokens.isEmpty
+                        ? parameters.processor()
+                        : SuppressTokensProcessor(
+                            base: parameters.processor(), tokens: outputRules.suppressedTokens)
+                    let iterator = try TokenIterator(
+                        input: input, model: context.model, processor: processor,
+                        sampler: parameters.sampler())
+                    let info = MLXLMCommon.generate(
+                        input: input, context: context, iterator: iterator
                     ) { tokens in
                         // Guard pamieci: przerwij czysto zanim MLX zrobi OOM.
                         if budgetBytes > 0 {
@@ -411,7 +567,9 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                             }
                         }
                         // Inkrementalny dekod — emituj tylko nowy fragment.
-                        let fullText = context.tokenizer.decode(tokenIds: tokens)
+                        let fullText = outputRules.answer(
+                            in: context.tokenizer.decode(tokenIds: tokens),
+                            startsInReasoning: startsInReasoning)
                         if fullText.count > lastOutput.count {
                             let newPart = String(fullText.dropFirst(lastOutput.count))
                             tokenCallback(newPart, false, 0, 0, 0, 0)
@@ -438,7 +596,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
 
                 tokenCallback("", true, counts.0, counts.1, counts.2, counts.3)
                 resultCode = 0
-                print("[MLXBridge] Generowanie zakonczone (kod \(resultCode))")
+                print("[MLXBridge] Generowanie zakonczone: \(URL(filePath: modelPath).lastPathComponent) prompt=\(counts.0) tok, prefill=\(Int(counts.2)) tok/s, wygenerowano=\(counts.1) tok, decode=\(Int(counts.3)) tok/s")
             } catch {
                 print("[MLXBridge] Blad generowania: \(error)")
                 tokenCallback("", true, 0, 0, 0, 0)
@@ -457,9 +615,12 @@ public final class MLXBridgeEngine: @unchecked Sendable {
         return resultCode
     }
 
-    /// Zwraca JSON z info o zaladowanym modelu.
-    public func modelInfo() -> String? {
-        guard modelContainer != nil, let path = modelPath else { return nil }
+    /// Zwraca JSON z info o modelu zaladowanym z `path`.
+    public func modelInfo(path: String) -> String? {
+        stateLock.lock()
+        let isLoaded = llmModels[path] != nil
+        stateLock.unlock()
+        guard isLoaded else { return nil }
         let name = URL(filePath: path).lastPathComponent
         let info: [String: Any] = [
             "name": name,
@@ -515,35 +676,44 @@ public func MLXBridge_loadEmbedder(
 }
 
 @_cdecl("MLXBridge_unloadModel")
-public func MLXBridge_unloadModel(context: UnsafeMutableRawPointer?) {
-    guard let ctx = context else { return }
+public func MLXBridge_unloadModel(
+    modelPath: UnsafePointer<CChar>?,
+    context: UnsafeMutableRawPointer?
+) {
+    guard let path = modelPath.flatMap({ String(cString: $0) }),
+          let ctx = context else { return }
     let engine = Unmanaged<MLXBridgeEngine>.fromOpaque(ctx).takeUnretainedValue()
-    engine.unloadModel()
+    engine.unloadModel(path: path)
 }
 
 @_cdecl("MLXBridge_generate")
 public func MLXBridge_generate(
+    modelPath: UnsafePointer<CChar>?,
     prompt: UnsafePointer<CChar>?,
     maxTokens: Int32,
     temperature: Float,
     topP: Float,
+    repeatPenalty: Float,
     maxContextTokens: Int32,
     memoryBudgetMB: Int32,
     tokenCallback: (@convention(c) (UnsafePointer<CChar>?, Bool, UInt32, UInt32, Float, Float, UnsafeMutableRawPointer?) -> Void)?,
     callbackContext: UnsafeMutableRawPointer?,
     context: UnsafeMutableRawPointer?
 ) -> Int32 {
-    guard let promptStr = prompt.flatMap({ String(cString: $0) }),
+    guard let path = modelPath.flatMap({ String(cString: $0) }),
+          let promptStr = prompt.flatMap({ String(cString: $0) }),
           let ctx = context,
           let tokenCb = tokenCallback else { return -1 }
 
     let engine = Unmanaged<MLXBridgeEngine>.fromOpaque(ctx).takeUnretainedValue()
 
     return engine.generate(
+        modelPath: path,
         prompt: promptStr,
         maxTokens: Int(maxTokens),
         temperature: temperature,
         topP: topP,
+        repeatPenalty: repeatPenalty,
         maxContextTokens: Int(maxContextTokens),
         memoryBudgetMB: Int(memoryBudgetMB)
     ) { text, isFinal, promptTokens, completionTokens, prefillTps, decodeTps in
@@ -555,11 +725,13 @@ public func MLXBridge_generate(
 
 @_cdecl("MLXBridge_modelInfo")
 public func MLXBridge_modelInfo(
+    modelPath: UnsafePointer<CChar>?,
     context: UnsafeMutableRawPointer?
 ) -> UnsafeMutablePointer<CChar>? {
-    guard let ctx = context else { return nil }
+    guard let path = modelPath.flatMap({ String(cString: $0) }),
+          let ctx = context else { return nil }
     let engine = Unmanaged<MLXBridgeEngine>.fromOpaque(ctx).takeUnretainedValue()
-    guard let json = engine.modelInfo() else { return nil }
+    guard let json = engine.modelInfo(path: path) else { return nil }
     // strdup() alokuje przez malloc — Rust zwolni przez libc free().
     return strdup(json)
 }

@@ -182,7 +182,8 @@ function buildItems(allRows) {
   const rows = foldSteps(allRows);
   const groups = new Map();
   for (const row of rows) {
-    const key = `${row.runId}#${row.turn ?? '-'}`;
+    // One group per stretch of a run: before its turns, each turn, after them.
+    const key = `${row.runId}#${row.segment}`;
     let group = groups.get(key);
     if (!group) {
       group = { key, runId: row.runId, turn: row.turn, rows: [], newestMs: row.atMs, first: row };
@@ -285,7 +286,7 @@ function renderHead(item) {
     t(`origin_${row.origin}`),
     actorLabel(row),
   ].filter(Boolean).map(escapeHtml).join(' · ');
-  return `<div class="ev-turnhead">${escapeHtml(title)}
+  return `<div class="ev-turnhead" data-run="${escapeAttr(g.runId)}" title="${escapeAttr(t('focus_run'))}">${escapeHtml(title)}
     <span class="sub">${sub} ${bindingTag(row)} · ${escapeHtml(clock(g.first.atMs))} · ${escapeHtml(runSpanText(g.runId))}</span>
   </div>`;
 }
@@ -628,6 +629,39 @@ function scrollBandIntoView(bandId) {
   if (idx >= 0) list?.scrollToIndex(idx);
 }
 
+/** The stretch of the time axis one run occupies, on the timeline's clock. */
+function runExtent(runId) {
+  let t0 = Infinity;
+  let t1 = -Infinity;
+  for (const r of state.rows) {
+    if (r.runId !== runId) continue;
+    t0 = Math.min(t0, r.atMs);
+    t1 = Math.max(t1, r.atMs);
+  }
+  if (!Number.isFinite(t0)) return null;
+  const pad = Math.max(50, (t1 - t0) * 0.03);
+  return { t0: t0 - state.epoch - pad, t1: t1 - state.epoch + pad };
+}
+
+/** Zooms the timeline onto one run: among days of events its bands are slivers. */
+function focusRun(runId) {
+  const extent = runExtent(runId);
+  if (timeline && extent) timeline.range = extent;
+}
+
+/**
+ * Focuses the run of a selected row when the current view does not show it
+ * usefully: it lies outside, or takes less than a tenth of the axis.
+ */
+function focusRunIfLost(runId) {
+  const extent = runExtent(runId);
+  if (!timeline || !extent) return;
+  const view = timeline.range;
+  const inside = extent.t0 >= view.t0 && extent.t1 <= view.t1;
+  const share = (extent.t1 - extent.t0) / Math.max(1, view.t1 - view.t0);
+  if (!inside || share < 0.1) timeline.range = extent;
+}
+
 function select(key) {
   if (state.selectedKey === key) return;
   const host = byId('events-ledger');
@@ -638,6 +672,7 @@ function select(key) {
   }
   const row = state.rows.find((r) => r.key === key);
   if (timeline) timeline.selected = row?.bandId ?? null;
+  if (row) focusRunIfLost(row.runId);
   renderInspector();
 }
 
@@ -915,7 +950,9 @@ const EventsScreen = {
     ledger?.addEventListener('pointerleave', () => setHot(null));
     ledger?.addEventListener('click', (e) => {
       const row = e.target.closest('.ev-row');
-      if (row) select(row.dataset.key);
+      if (row) { select(row.dataset.key); return; }
+      const head = e.target.closest('.ev-turnhead');
+      if (head) focusRun(head.dataset.run);
     });
 
     timeline.addEventListener('record-hover', (e) => {
@@ -924,9 +961,14 @@ const EventsScreen = {
       scrollBandIntoView(id);
     });
     timeline.addEventListener('record-select', (e) => {
-      // A band id IS the key of the row that opened it, so the selection maps
-      // straight back onto the ledger.
-      if (e.detail?.id) select(e.detail.id);
+      // A band id IS the key of the row that opened it. A step is listed in
+      // the ledger by its CLOSING row (which carries its content), so a step
+      // band selects that one.
+      const id = e.detail?.id;
+      if (!id) return;
+      const closing = state.rows.find((r) => r.bandId === id
+        && (r.kind === 'step_end' || (r.kind === 'error' && r.nodeId)));
+      select(closing?.key ?? id);
     });
 
     await loadPage({ reset: true });

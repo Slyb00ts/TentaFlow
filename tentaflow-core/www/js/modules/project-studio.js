@@ -143,7 +143,7 @@ const KIND_AGENT_FUNCTION = {
 };
 // Agent bindings the settings screen manages; 'chat' drives the project chat,
 // the rest drives generation + code assist per case kind.
-const AGENT_FUNCTIONS = ['chat', 'generator_ui', 'generator_api', 'generator_unit', 'generator_perf', 'security', 'critic', 'documentalist'];
+const AGENT_FUNCTIONS = ['generator_ui', 'generator_api', 'generator_unit', 'generator_perf', 'security', 'critic', 'documentalist'];
 
 const AUTO_RUN_POLL_MS = 3000;
 const AUTO_LOG_CAP = 500;
@@ -243,6 +243,7 @@ const state = {
   memberFunctionFilter: 'all',
   settings: null,
   agentOptions: [],
+  modelOptions: [],
   // Open tf-window cleanups (wizard, source, invite, delete, preview, prompt).
   wins: new Set(),
   // F2 — tests module (T01–T14). `view` also carries drill-in sub-views
@@ -2229,6 +2230,7 @@ async function renderKnowledge() {
         <option value="sources" icon="catalog">${escapeHtml(t('kb_view_sources'))}</option>
         <option value="search" icon="search">${escapeHtml(t('kb_view_search'))}</option>
         <option value="files" icon="file-text">${escapeHtml(t('kb_view_files'))}</option>
+        <option value="graph" icon="network">${escapeHtml(t('kb_view_graph'))}</option>
       </tf-segmented>
       <span class="ps-subnav-hint">${escapeHtml(t('kb_subnav_hint'))}</span>
     </div>
@@ -2250,7 +2252,105 @@ async function renderKnowledgeView() {
   host.innerHTML = `<div class="ps-loading">${escapeHtml(t('loading'))}</div>`;
   if (state.kbView === 'sources') await renderSources();
   else if (state.kbView === 'search') renderKbSearch();
+  else if (state.kbView === 'graph') await renderKnowledgeGraph();
   else await renderFilesView();
+}
+
+// =============================================================================
+// Knowledge graph — entities and relations extracted from the project's files
+// =============================================================================
+
+const GRAPH_VIEW_LIMIT = 2000;
+
+async function renderKnowledgeGraph() {
+  const host = byId('ps-kb-host');
+  if (!host) return;
+  let graph;
+  try {
+    graph = await ApiBinary.one('projectStudioKnowledgeGraphRequest', { projectId: projectId(), limit: GRAPH_VIEW_LIMIT });
+  } catch (err) {
+    host.innerHTML = `<tf-empty-state icon="alert" title="${escapeAttr(t('graph_load_failed'))}" description="${escapeAttr(err.message)}"></tf-empty-state>`;
+    return;
+  }
+  if (state.kbView !== 'graph') return;
+  const entities = Array.isArray(graph.entities) ? graph.entities : [];
+  const relations = Array.isArray(graph.relations) ? graph.relations : [];
+  const entityTotal = Number(graph.entityTotal ?? entities.length);
+  const relationTotal = Number(graph.relationTotal ?? relations.length);
+  const pendingTotal = Number(graph.pendingTotal ?? 0);
+  if (!entityTotal && !pendingTotal) {
+    host.innerHTML = `<tf-empty-state icon="network" title="${escapeAttr(t('graph_empty'))}" description="${escapeAttr(t('graph_empty_desc'))}"></tf-empty-state>`;
+    return;
+  }
+  const nameOf = new Map(entities.map((e) => [e.id, e.name || e.id]));
+  const degree = new Map();
+  for (const r of relations) {
+    degree.set(r.source, (degree.get(r.source) ?? 0) + 1);
+    degree.set(r.target, (degree.get(r.target) ?? 0) + 1);
+  }
+
+  host.innerHTML = `
+    <tf-section-card title="${escapeAttr(t('graph_title'))}" icon="network">
+      <span slot="subtitle">${escapeHtml(t('graph_sub'))}</span>
+      <div class="tf-toolbar">
+        <tf-searchbox id="ps-graph-filter" placeholder="${escapeAttr(t('graph_filter_placeholder'))}" debounce="200"></tf-searchbox>
+        <tf-segmented id="ps-graph-mode" value="relations">
+          <option value="relations" icon="branch">${escapeHtml(t('graph_mode_relations'))}</option>
+          <option value="entities" icon="list">${escapeHtml(t('graph_mode_entities'))}</option>
+        </tf-segmented>
+      </div>
+      <div id="ps-graph-table-host"></div>
+      <div class="ps-table-footer" id="ps-graph-footer"></div>
+    </tf-section-card>
+  `;
+
+  let mode = 'relations';
+  let filter = '';
+  const draw = () => {
+    const tableHost = byId('ps-graph-table-host');
+    if (!tableHost) return;
+    const needle = filter.trim().toLowerCase();
+    const hit = (...texts) => !needle || texts.some((text) => String(text).toLowerCase().includes(needle));
+    let shown;
+    if (mode === 'entities') {
+      const rows = entities
+        .filter((e) => hit(e.name, e.kind))
+        .sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0) || String(a.name).localeCompare(String(b.name)));
+      shown = rows.length;
+      tableHost.innerHTML = `
+        <tf-table id="ps-graph-table">
+          <tf-column key="name" label="${escapeAttr(t('graph_col_entity'))}"></tf-column>
+          <tf-column key="kind" label="${escapeAttr(t('graph_col_kind'))}"></tf-column>
+          <tf-column key="relations" label="${escapeAttr(t('graph_col_relations'))}"></tf-column>
+          <tf-column key="files" label="${escapeAttr(t('graph_col_files'))}"></tf-column>
+        </tf-table>`;
+      tableHost.querySelector('#ps-graph-table').rows = rows.map((e) => ({
+        name: e.name, kind: e.kind, relations: String(degree.get(e.id) ?? 0), files: String(e.fileCount ?? 0),
+      }));
+    } else {
+      const rows = relations
+        .map((r) => ({ source: nameOf.get(r.source) ?? r.source, relation: String(r.relation).replaceAll('_', ' '), target: nameOf.get(r.target) ?? r.target }))
+        .filter((r) => hit(r.source, r.relation, r.target))
+        .sort((a, b) => a.source.localeCompare(b.source) || a.relation.localeCompare(b.relation));
+      shown = rows.length;
+      tableHost.innerHTML = `
+        <tf-table id="ps-graph-table">
+          <tf-column key="source" label="${escapeAttr(t('graph_col_source'))}"></tf-column>
+          <tf-column key="relation" label="${escapeAttr(t('graph_col_relation'))}"></tf-column>
+          <tf-column key="target" label="${escapeAttr(t('graph_col_target'))}"></tf-column>
+        </tf-table>`;
+      tableHost.querySelector('#ps-graph-table').rows = rows;
+    }
+    const footer = byId('ps-graph-footer');
+    if (footer) {
+      footer.textContent = t('graph_footer', { shown, entities: entityTotal, relations: relationTotal })
+        + (pendingTotal ? ` · ${t('graph_footer_pending', { count: pendingTotal })}` : '')
+        + (entityTotal > entities.length || relationTotal > relations.length ? ` · ${t('graph_footer_cut', { limit: GRAPH_VIEW_LIMIT })}` : '');
+    }
+  };
+  byId('ps-graph-mode')?.addEventListener('change', (e) => { mode = e.detail?.value === 'entities' ? 'entities' : 'relations'; draw(); });
+  byId('ps-graph-filter')?.addEventListener('search', (e) => { filter = String(e.detail?.value ?? ''); draw(); });
+  draw();
 }
 
 // =============================================================================
@@ -3696,14 +3796,15 @@ const CITATION_PSEUDO_DOCS = { 'project-files': 'chat_src_project_files', 'proje
 // and listing each as its own row made the sources longer than the answer.
 function groupCitations(citationsJson) {
   const groups = new Map();
-  // The answer cites passages as [n] = position in the context the model was
-  // given, which is the order of this list; the sources must carry that number.
+  // The answer cites passages as [n] = the number a fragment had in the
+  // context the model was given. The server stores it as `n` with each cited
+  // fragment; older messages kept the whole context in order instead.
   parseCitations(citationsJson).forEach((c, position) => {
     const pseudo = CITATION_PSEUDO_DOCS[c.doc_id];
     const name = pseudo ? t(pseudo) : String(c.path ?? c.file_path ?? c.title ?? t('chat_source'));
     const key = pseudo ? c.doc_id : name;
     if (!groups.has(key)) groups.set(key, { name, pseudo: !!pseudo, fragments: [] });
-    groups.get(key).fragments.push({ n: position + 1, index: c.chunk_index, text: String(c.text ?? c.snippet ?? '') });
+    groups.get(key).fragments.push({ n: c.n ?? position + 1, index: c.chunk_index, text: String(c.text ?? c.snippet ?? '') });
   });
   return [...groups.values()];
 }
@@ -3939,6 +4040,9 @@ async function sendChatMessage(text) {
             renderChatMessages();
           } else if (body.kind === 'citations') {
             assistant.citationsJson = body.citationsJson ?? '';
+            // The server checked every footnote; when it had to correct one it
+            // sends the answer as stored.
+            if (body.text) assistant.content = body.text;
             renderChatMessages();
           }
           // kind === 'status' is informational only.
@@ -4422,6 +4526,22 @@ async function renderSettings() {
   } catch {
     state.agentOptions = [];
   }
+  // Models and aliases an LLM agent may run on; a failure leaves only the
+  // stored value and the alias default to choose from.
+  const [models, aliases] = await Promise.all([
+    ApiBinary.list('modelListRequest', { arrayKey: 'models' }).catch(() => []),
+    ApiBinary.list('modelAliasListRequest', { arrayKey: 'aliases' }).catch(() => []),
+  ]);
+  const llmNames = new Set();
+  for (const m of Array.isArray(models) ? models : []) {
+    if ((m.category || '').toLowerCase() === 'llm' && m.modelName) llmNames.add(m.modelName);
+  }
+  const options = [...llmNames].sort((x, y) => x.localeCompare(y)).map((name) => ({ value: name, label: name }));
+  for (const a of Array.isArray(aliases) ? aliases : []) {
+    if (a.isActive === false || !a.alias || !llmNames.has(a.targetModel)) continue;
+    options.push({ value: a.alias, label: `↪ ${a.alias} → ${a.targetModel}` });
+  }
+  state.modelOptions = options;
   if (state.tab !== 'settings') return;
 
   const settings = state.settings || {};
@@ -4449,6 +4569,35 @@ async function renderSettings() {
     }
     return options.join('');
   };
+  const flowOptions = Array.isArray(settings.flowOptions) ? settings.flowOptions : [];
+  const flowSelectHtml = (id, kind, chosen) => {
+    const value = chosen || '';
+    const options = flowOptions.filter((f) => f.kind === kind);
+    const factory = options.find((f) => f.isFactory);
+    const rows = [
+      `<option value="" ${!value ? 'selected' : ''}>${escapeHtml(t('settings_rag_flow_default', { name: factory?.name ?? '' }))}</option>`,
+      ...options.filter((f) => !f.isFactory)
+        .map((f) => `<option value="${escapeAttr(f.flowId)}" ${f.flowId === value ? 'selected' : ''}>${escapeHtml(f.name)}</option>`),
+    ];
+    return `<tf-select id="${id}" value="${escapeAttr(value)}">${rows.join('')}</tf-select>`;
+  };
+  const projectModel = settings.projectModel || '';
+  // A stored model that is no longer in the catalog stays selectable, so the
+  // save button never silently replaces it with something else.
+  const modelValues = state.modelOptions.some((m) => m.value === projectModel) || !projectModel
+    ? state.modelOptions : [{ value: projectModel, label: projectModel }, ...state.modelOptions];
+  const projectModelOptions = [
+    `<option value="" ${!projectModel ? 'selected' : ''}>${escapeHtml(t('settings_rag_model_default'))}</option>`,
+    ...modelValues.map((m) => `<option value="${escapeAttr(m.value)}" ${m.value === projectModel ? 'selected' : ''}>${escapeHtml(m.label)}</option>`),
+  ].join('');
+  const ragRowHtml = (key, control) => `
+    <div class="ps-setting-row">
+      <div class="ps-sr-main">
+        <div class="ps-sr-label">${escapeHtml(t(`settings_rag_${key}`))}</div>
+        <div class="ps-sr-desc">${escapeHtml(t(`settings_rag_${key}_desc`))}</div>
+      </div>
+      <div class="ps-fn-controls">${control}</div>
+    </div>`;
   const agentRowHtml = (fn) => {
     const binding = bindingOf(fn);
     const modelLabel = binding?.modelLabel || '';
@@ -4517,6 +4666,14 @@ async function renderSettings() {
       </div>
       <div class="ps-graph-cost">${sprite('alert')}<span>${escapeHtml(t('settings_graph_cost'))}</span></div>
       <tf-button variant="primary" icon="check" id="ps-set-graph-save">${escapeHtml(t('settings_save'))}</tf-button>
+    </tf-section-card>
+
+    <tf-section-card title="${escapeAttr(t('settings_rag_title'))}" icon="database">
+      <span slot="subtitle">${escapeHtml(t('settings_rag_sub'))}</span>
+      ${ragRowHtml('ingest_flow', flowSelectHtml('ps-set-ingest-flow', 'ingest', settings.ingestFlowId))}
+      ${ragRowHtml('search_flow', flowSelectHtml('ps-set-search-flow', 'search', settings.searchFlowId))}
+      ${ragRowHtml('project_model', `<tf-select id="ps-set-project-model" value="${escapeAttr(projectModel)}">${projectModelOptions}</tf-select>`)}
+      <tf-button variant="primary" icon="check" id="ps-set-rag-save">${escapeHtml(t('settings_save'))}</tf-button>
     </tf-section-card>
 
     <tf-section-card title="${escapeAttr(t('agents_title'))}" icon="brain">
@@ -4610,6 +4767,22 @@ async function renderSettings() {
       // Modules drive the tab strip, so the shell must be rebuilt from the
       // freshly read project row rather than the stale one in state.
       await refreshProjectHeader();
+    } catch (err) {
+      toast(`${t('settings_save_failed')}: ${err.message}`, 'error');
+    }
+  });
+
+  byId('ps-set-rag-save')?.addEventListener('click', async () => {
+    try {
+      await ApiBinary.one('projectStudioSettingsSaveRequest', {
+        projectId: projectId(),
+        ingestFlowId: String(byId('ps-set-ingest-flow')?.value ?? ''),
+        searchFlowId: String(byId('ps-set-search-flow')?.value ?? ''),
+        projectModel: String(byId('ps-set-project-model')?.value ?? ''),
+      });
+      const resp = await ApiBinary.one('projectStudioSettingsGetRequest', { projectId: projectId() });
+      state.settings = resp.settings;
+      toast(t('settings_rag_saved'), 'success');
     } catch (err) {
       toast(`${t('settings_save_failed')}: ${err.message}`, 'error');
     }

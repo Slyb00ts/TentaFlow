@@ -46,28 +46,28 @@ pub const VECTOR_NAMESPACE: &str = "passages";
 /// `SettingsSaveRequest` and read by [`graph_extraction_enabled`].
 pub const GRAPH_EXTRACTION_SETTING: &str = "graph_extraction";
 
-/// Value of [`GRAPH_EXTRACTION_SETTING`] for a project that never set it. Off by
-/// owner decision — extraction costs one extra LLM pass per chunk batch on every
-/// ingest, so a project opts in rather than paying for it silently.
+/// Value of [`GRAPH_EXTRACTION_SETTING`] for a project that never set it. On by
+/// owner decision: the knowledge graph is part of every project's knowledge
+/// base, and a project opts OUT when the extra model pass per chunk batch is
+/// not worth it.
 ///
 /// This is the DEFAULT OF THE SETTING, not a second switch: nothing outside
 /// [`graph_extraction_enabled`] reads it, so a stored value always wins and the
 /// two cannot disagree.
-const PROJECT_GRAPH_EXTRACTION_DEFAULT: bool = false;
+const PROJECT_GRAPH_EXTRACTION_DEFAULT: bool = true;
 
 /// Reads the project's graph-extraction toggle. The only reader of
 /// [`PROJECT_GRAPH_EXTRACTION_DEFAULT`].
 ///
-/// An unreadable setting falls back to the default rather than to "on": a
-/// database hiccup must not start charging a project for extraction it never
-/// asked for.
+/// An unreadable setting means OFF, not the default: a database hiccup must not
+/// spend model calls for a project that may have opted out.
 pub fn graph_extraction_enabled(project_pool: &DbPool) -> bool {
     match repository::get_setting(project_pool, GRAPH_EXTRACTION_SETTING) {
         Ok(Some(raw)) => parse_graph_extraction(&raw),
         Ok(None) => PROJECT_GRAPH_EXTRACTION_DEFAULT,
         Err(e) => {
             tracing::warn!("project graph-extraction setting unreadable: {e}");
-            PROJECT_GRAPH_EXTRACTION_DEFAULT
+            false
         }
     }
 }
@@ -917,6 +917,76 @@ pub fn delete_file_graph(
     {
         let _ = (core_db, org_id, project_id, file_id);
         Ok((0, 0))
+    }
+}
+
+/// One entity of [`ProjectGraph`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectGraphEntity {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub file_count: u32,
+}
+
+/// A bounded view of the project's knowledge graph for the knowledge tab.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ProjectGraph {
+    pub entities: Vec<ProjectGraphEntity>,
+    /// `(source id, relation, target id)`.
+    pub relations: Vec<(String, String, String)>,
+    pub entity_total: u64,
+    pub relation_total: u64,
+    pub pending_total: u64,
+}
+
+/// Reads the project's knowledge graph. A project that never extracted one
+/// (or a build without the graph engine) has an empty graph, not an error.
+pub fn project_graph(
+    core_db: &DbPool,
+    org_id: &str,
+    project_id: &str,
+    limit: usize,
+) -> Result<ProjectGraph> {
+    #[cfg(feature = "graph")]
+    {
+        let Some(snapshot) = crate::services::graph_manager(core_db)
+            .snapshot(org_id, &vector_scope(project_id), GRAPH_COLLECTION, limit)
+            .map_err(|e| anyhow!("graph read: {e}"))?
+        else {
+            return Ok(ProjectGraph::default());
+        };
+        let entities = snapshot
+            .nodes
+            .into_iter()
+            .map(|node| {
+                let props: serde_json::Value =
+                    serde_json::from_str(&node.props).unwrap_or_default();
+                ProjectGraphEntity {
+                    name: props
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or(&node.id)
+                        .to_string(),
+                    file_count: u32::try_from(node.doc_count).unwrap_or(u32::MAX),
+                    kind: node.label,
+                    id: node.id,
+                }
+            })
+            .collect();
+        Ok(ProjectGraph {
+            entities,
+            relations: snapshot.edges,
+            entity_total: snapshot.node_total,
+            relation_total: snapshot.edge_total,
+            pending_total: snapshot.pending_total,
+        })
+    }
+    #[cfg(not(feature = "graph"))]
+    {
+        let _ = (core_db, org_id, project_id, limit);
+        Ok(ProjectGraph::default())
     }
 }
 
@@ -2291,11 +2361,6 @@ enum FileResult {
     Cancelled,
 }
 
-#[allow(clippy::too_many_arguments)]
-/// Published-name platformowego flow-ingestu (seed rdzenia). Ten sam flow obsluguje
-/// addon RAG — rozne sa tylko scope zapisu i katalog przestrzeni wektorowej.
-const INGEST_FLOW_MODEL: &str = "core:rag-ingest";
-
 /// `IngestRequest.options` for one file. They are copied verbatim into
 /// `envelope.meta`, so this carries only vector METADATA and the graph toggle —
 /// never a decision about WHERE anything is written (that rides on the request's
@@ -2305,6 +2370,7 @@ fn ingest_flow_options(
     source_id: &str,
     path: &str,
     graph_extraction: bool,
+    project_model: Option<&str>,
 ) -> serde_json::Map<String, serde_json::Value> {
     let mut options = serde_json::Map::new();
     options.insert(
@@ -2329,6 +2395,14 @@ fn ingest_flow_options(
         "graph_enabled".to_string(),
         serde_json::Value::Bool(graph_extraction),
     );
+    // The model the flow's blocks and agents use when they name none; left out
+    // when the project names none either, so the flow's own fallback decides.
+    if let Some(model) = project_model {
+        options.insert(
+            crate::db::seed::PROJECT_MODEL_META.to_string(),
+            serde_json::Value::String(model.to_string()),
+        );
+    }
     options
 }
 
@@ -2418,11 +2492,22 @@ async fn ingest_file_via_flow(
         cancel.store(true, Ordering::Relaxed);
         return FileResult::Cancelled;
     }
-    let options = ingest_flow_options(&work.file_id, source_id, &work.path, graph_extraction);
+    let project_model = super::rag_settings::project_model(project_pool);
+    let options = ingest_flow_options(
+        &work.file_id,
+        source_id,
+        &work.path,
+        graph_extraction,
+        project_model.as_deref(),
+    );
+    let flow_model = match super::rag_settings::ingest_flow_model(core_db, project_pool) {
+        Ok(model) => model,
+        Err(e) => return FileResult::Error(e),
+    };
 
     let token = tokio_util::sync::CancellationToken::new();
     let request = crate::services::runtime::executor::IngestRequest {
-        model: INGEST_FLOW_MODEL.to_string(),
+        model: flow_model,
         document_bytes: bytes,
         mime: work.mime.clone(),
         options,
@@ -3892,47 +3977,47 @@ mod tests {
             .expect("status")
             .is_none());
     }
-    /// The owner decision for Projects: a project ingest does NOT build a
-    /// knowledge graph. The shared `graph_enabled` key means ON when absent, so
-    /// this must be stamped explicitly — a missing key silently turns an extra
-    /// LLM pass on for every ingested file.
+    /// The graph decision is the project's and travels explicitly in both
+    /// directions: the shared `graph_enabled` key means ON when absent, so a
+    /// project that opted out must say so. The project model rides along only
+    /// when the project names one.
     #[test]
     fn project_ingest_options_state_the_graph_decision_in_both_directions() {
-        let off = super::ingest_flow_options("file-1", "src-1", "docs/a.pdf", false);
+        let off = super::ingest_flow_options("file-1", "src-1", "docs/a.pdf", false, None);
         assert_eq!(
             off.get("graph_enabled"),
             Some(&serde_json::Value::Bool(false)),
             "Projects ingest must state the graph decision, not stay silent — an \
              absent key means ON in the shared node"
         );
-        let on = super::ingest_flow_options("file-1", "src-1", "docs/a.pdf", true);
+        let on = super::ingest_flow_options("file-1", "src-1", "docs/a.pdf", true, Some("projekt-llm"));
         assert_eq!(
             on.get("graph_enabled"),
             Some(&serde_json::Value::Bool(true)),
             "a project that opted in must reach the node with the toggle ON — \
              otherwise the setting is unreachable and the feature is dead"
         );
+        assert_eq!(
+            on.get("project_model").and_then(|v| v.as_str()),
+            Some("projekt-llm")
+        );
+        assert!(!off.contains_key("project_model"));
         assert_eq!(off.get("doc_id").and_then(|v| v.as_str()), Some("file-1"));
         assert_eq!(off.get("source_id").and_then(|v| v.as_str()), Some("src-1"));
         assert_eq!(off.get("path").and_then(|v| v.as_str()), Some("docs/a.pdf"));
     }
 
     /// The default lives in exactly one place: it is the fallback of the READER,
-    /// so a project that never touched the setting is off, and a stored value
-    /// always wins. Two sources of truth would show up here as a stored "1" that
-    /// still reads back false.
+    /// so a project that never touched the setting builds a graph, and a stored
+    /// value always wins.
     #[test]
-    fn graph_extraction_defaults_off_and_a_stored_value_wins() {
+    fn graph_extraction_defaults_on_and_a_stored_value_wins() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let (pool, _) = super::super::project_db::open_pool_at(tmp.path()).expect("project db");
 
         assert!(
-            !super::graph_extraction_enabled(&pool),
-            "a project that never opted in must not pay for extraction"
-        );
-        assert!(
-            !super::PROJECT_GRAPH_EXTRACTION_DEFAULT,
-            "the recorded owner decision is graph OFF by default in Projects"
+            super::graph_extraction_enabled(&pool),
+            "a project that never set the toggle builds a graph"
         );
 
         repository::set_setting(

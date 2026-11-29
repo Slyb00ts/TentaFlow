@@ -356,6 +356,9 @@ export function createVirtualList(host, opts) {
     const wasPinned = pinned;
     items = next ?? [];
     recompute();
+    // New items under an unchanged index range are still new content: the
+    // same-range shortcut in render() would leave the old rows on screen.
+    lastRenderRange = { start: -1, end: -1 };
     if (wasPinned) scrollToBottom();
     else render();
   }

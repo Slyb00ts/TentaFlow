@@ -1,7 +1,7 @@
 {
   "id": "query",
-  "name": "RAG — query (multi-hop)",
-  "description": "JEDYNA powloka retrievalu RAG — wspolna dla addona (blocking, blok z cytatami) i dla czatu Projektow (streaming). trigger -> loop(body=retrieval_round przez body_flow_id, until=meta.harness_done==true, max_iterations=4) -> rag_finalize (odbudowa payloadu = oryginalne pytanie + WSZYSTKIE zakumulowane pasaze z meta.rag_accumulated; przepiecie ich na rag_citations; ustawienie domyslnego meta.output_mode) -> conversation_history (czat projektu odtwarza swoja sesje; wolajacy bez sesji, np. addon 'ask', nie odtwarza nic) -> llm (model z meta.rag_answer_model, fallback alias rag-llm; finalna odpowiedz WYLACZNIE z kontekstu, z cytatami) -> output (tryb z meta.output_mode: 'citations' serializuje {answer, citations}, 'stream' przepuszcza payload). Petla: kazdy hop retrievalu (embed -> vector(collection-scoped z meta) -> rerank -> akumulacja+dedup -> sedzia LLM {enough,next_query}) akumuluje pasaze do meta.rag_accumulated (przetrwa iteracje, bo loop podaje output-envelope hopu N jako input N+1). Proste pytanie = 1 iteracja (sedzia od razu enough). collection_id/top_k jada z meta (addon przeprowadza je przez options llm_generate). Anti-DoS: max_iterations=4 (twardy cap loop block), cap akumulacji = 20 pasazy (rag_accumulate).",
+  "name": "RAG — wyszukiwanie i odpowiedź",
+  "description": "Wspólne flow wyszukiwania RAG dla czatu Projektów (strumień) i addona RAG (odpowiedź z listą źródeł). Pytanie przechodzi przez pętlę rund wyszukiwania (ramka „retrieval”): bieżące pytanie rundy → encje do grafu → wektor pytania → baza wektorowa → ustawienie wyników → zebranie kontekstu → przegląd plików projektu → fakty z grafu → agent „RAG Sędzia” → werdykt. Werdykt kończy pętlę, gdy kontekst wystarcza albo sędzia nie ma nowego pod-pytania; liczbę rund ogranicza ustawienie pierwszego bloku pętli. Po pętli: ułożenie końcowego kontekstu i źródeł → historia rozmowy → agent „RAG Odpowiedź” → wynik.",
   "nodes": [
     {
       "id": "trigger",
@@ -9,29 +9,171 @@
       "config": {},
       "position": {
         "x": 0,
-        "y": 0
+        "y": 100
       }
     },
     {
-      "id": "hops",
-      "type": "loop",
+      "id": "planner",
+      "type": "agent",
       "config": {
-        "until": "has(meta.harness_done) && meta.harness_done == true",
-        "max_iterations": 4,
-        "body_flow_id": "00000000-0000-4000-8000-000000000052"
+        "agent_id": "00000000-0000-4000-8000-000000000099"
+      },
+      "position": {
+        "x": 0,
+        "y": -140
+      },
+      "label": "Planista (agent)"
+    },
+    {
+      "id": "plan",
+      "type": "rag_plan",
+      "config": {
+        "max_queries": 2
       },
       "position": {
         "x": 360,
-        "y": 0
+        "y": -140
       }
+    },
+    {
+      "id": "seed",
+      "type": "rag_query_seed",
+      "config": {
+        "loop_max_iterations": 4
+      },
+      "position": {
+        "x": 360,
+        "y": 100
+      },
+      "region": "retrieval"
+    },
+    {
+      "id": "graph_seed",
+      "type": "rag_graph_seed",
+      "config": {
+        "fact_namespace": "facts",
+        "fact_top_k": 8
+      },
+      "position": {
+        "x": 1080,
+        "y": 200
+      },
+      "region": "retrieval"
+    },
+    {
+      "id": "embed_query",
+      "type": "embeddings",
+      "config": {
+        "model": "rag-embeddings"
+      },
+      "position": {
+        "x": 720,
+        "y": 0
+      },
+      "region": "retrieval"
+    },
+    {
+      "id": "retrieve",
+      "type": "vector",
+      "config": {
+        "op": "search",
+        "namespace": "passages",
+        "metric": "cosine",
+        "top_k": 50,
+        "lexical": true,
+        "output_fields": [
+          "text",
+          "doc_id",
+          "chunk_index",
+          "collection_id",
+          "path",
+          "location"
+        ],
+        "lookup_places": 2
+      },
+      "position": {
+        "x": 1080,
+        "y": 0
+      },
+      "region": "retrieval"
+    },
+    {
+      "id": "rerank",
+      "type": "reranker",
+      "config": {
+        "mode": "model",
+        "model": "rag-reranker",
+        "top_n": 6,
+        "keep_top": 2
+      },
+      "position": {
+        "x": 1440,
+        "y": 0
+      },
+      "region": "retrieval"
+    },
+    {
+      "id": "accumulate",
+      "type": "rag_accumulate",
+      "config": {},
+      "position": {
+        "x": 1800,
+        "y": 100
+      },
+      "region": "retrieval"
+    },
+    {
+      "id": "overview",
+      "type": "rag_overview",
+      "config": {},
+      "position": {
+        "x": 360,
+        "y": 420
+      },
+      "region": "retrieval"
+    },
+    {
+      "id": "graph_facts",
+      "type": "rag_graph_facts",
+      "config": {},
+      "position": {
+        "x": 1440,
+        "y": 200
+      },
+      "region": "retrieval"
+    },
+    {
+      "id": "judge",
+      "type": "agent",
+      "config": {
+        "agent_id": "00000000-0000-4000-8000-000000000090"
+      },
+      "position": {
+        "x": 720,
+        "y": 420
+      },
+      "region": "retrieval",
+      "label": "Sędzia (agent)"
+    },
+    {
+      "id": "verdict",
+      "type": "rag_judge",
+      "config": {},
+      "position": {
+        "x": 1080,
+        "y": 420
+      },
+      "region": "retrieval"
     },
     {
       "id": "finalize",
       "type": "rag_finalize",
-      "config": {},
+      "config": {
+        "unconfirmed_notice": "Nie potrafię potwierdzić odpowiedzi w źródłach: {figures} nie występuje w żadnym fragmencie, na którym odpowiedź miała się opierać. Zadaj pytanie bardziej szczegółowo albo sprawdź dokument."
+      },
       "position": {
-        "x": 720,
-        "y": 0
+        "x": 360,
+        "y": 640
       }
     },
     {
@@ -43,23 +185,218 @@
         "max_chars": 12000
       },
       "position": {
-        "x": 1080,
-        "y": 0
+        "x": 720,
+        "y": 640
       }
     },
     {
       "id": "answer",
-      "type": "llm",
+      "type": "agent",
       "config": {
-        "model_meta_key": "rag_answer_model",
-        "model_fallback": "rag-llm",
-        "max_tokens": 2048,
-        "frequency_penalty": 0.3,
-        "system_prompt": "Jestes asystentem RAG. Odpowiadaj WYLACZNIE na podstawie dostarczonego kontekstu (zakumulowane pasaze ponizej, numerowane [i] z doc/chunk). Jesli kontekst nie zawiera odpowiedzi, napisz wprost ze nie wiesz. Po kazdym twierdzeniu cytuj zrodlo (numer pasaza / doc). Nie zmyslaj faktow spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj pasaze, ktore nie dotycza pytania, i nie streszczaj calego kontekstu. Pasaz 'Pliki projektu' zawiera tylko skrocone poczatki streszczen (wpis zakonczony znakiem […] jest ucięty): nie dopowiadaj z niego szczegolow, ktorych tam nie ma — oprzyj sie na innych pasazach albo napisz, ze nie wiesz. Nie wymyslaj linkow ani adresow URL; zrodla wskazuj wylacznie numerem pasaza [i]. Nie dopisuj na koncu listy zrodel ani identyfikatorow doc/chunk — system pokaze zrodla sam."
+        "agent_id": "00000000-0000-4000-8000-000000000091"
+      },
+      "position": {
+        "x": 1080,
+        "y": 640
+      },
+      "label": "Odpowiedź (agent)"
+    },
+    {
+      "id": "check_gate",
+      "type": "condition",
+      "config": {
+        "field": "rag_overview_done",
+        "operator": "exists"
+      },
+      "position": {
+        "x": 720,
+        "y": 860
+      },
+      "label": "Odpowiedź z przeglądu plików?"
+    },
+    {
+      "id": "check",
+      "type": "rag_answer_check",
+      "config": {
+        "rejected_notice": "{answer}\n\n**Uwaga — odpowiedź niepotwierdzona.** Weryfikator nie znalazł pełnego pokrycia w cytowanych fragmentach: {reason} Sprawdź to w dokumencie, zanim się na tym oprzesz."
+      },
+      "position": {
+        "x": 1080,
+        "y": 860
+      }
+    },
+    {
+      "id": "checker",
+      "type": "agent",
+      "config": {
+        "agent_id": "00000000-0000-4000-8000-000000000098"
       },
       "position": {
         "x": 1440,
-        "y": 0
+        "y": 860
+      },
+      "label": "Weryfikator (agent)"
+    },
+    {
+      "id": "check_verdict",
+      "type": "rag_answer_verdict",
+      "config": {
+        "repair_max_answer_chars": 1200
+      },
+      "position": {
+        "x": 1800,
+        "y": 860
+      }
+    },
+    {
+      "id": "repair_gate",
+      "type": "condition",
+      "config": {
+        "field": "rag_rejected_reason",
+        "operator": "exists"
+      },
+      "position": {
+        "x": 0,
+        "y": 1080
+      },
+      "label": "Odpowiedź odrzucona?"
+    },
+    {
+      "id": "repair_seed",
+      "type": "rag_query_seed",
+      "config": {},
+      "position": {
+        "x": 360,
+        "y": 1080
+      }
+    },
+    {
+      "id": "repair_embed",
+      "type": "embeddings",
+      "config": {
+        "model": "rag-embeddings"
+      },
+      "position": {
+        "x": 720,
+        "y": 1080
+      }
+    },
+    {
+      "id": "repair_retrieve",
+      "type": "vector",
+      "config": {
+        "op": "search",
+        "namespace": "passages",
+        "metric": "cosine",
+        "top_k": 50,
+        "lexical": true,
+        "output_fields": [
+          "text",
+          "doc_id",
+          "chunk_index",
+          "collection_id",
+          "path",
+          "location"
+        ],
+        "lookup_places": 2
+      },
+      "position": {
+        "x": 1080,
+        "y": 1080
+      }
+    },
+    {
+      "id": "repair_rerank",
+      "type": "reranker",
+      "config": {
+        "mode": "model",
+        "model": "rag-reranker",
+        "top_n": 6,
+        "keep_top": 2
+      },
+      "position": {
+        "x": 1440,
+        "y": 1080
+      }
+    },
+    {
+      "id": "repair_accumulate",
+      "type": "rag_accumulate",
+      "config": {},
+      "position": {
+        "x": 1800,
+        "y": 1080
+      }
+    },
+    {
+      "id": "repair_finalize",
+      "type": "rag_finalize",
+      "config": {
+        "unconfirmed_notice": "Nie potrafię potwierdzić odpowiedzi w źródłach: {figures} nie występuje w żadnym fragmencie, na którym odpowiedź miała się opierać. Zadaj pytanie bardziej szczegółowo albo sprawdź dokument.",
+        "retry_note": "Poprzednia odpowiedź na to pytanie została odrzucona przy weryfikacji: {reason} Napisz odpowiedź od nowa, wyłącznie na podstawie powyższych fragmentów. Jeśli fragmenty tego nie rozstrzygają, powiedz to wprost."
+      },
+      "position": {
+        "x": 0,
+        "y": 1300
+      }
+    },
+    {
+      "id": "repair_history",
+      "type": "conversation_history",
+      "config": {
+        "require_session": false,
+        "max_message_chars": 4000,
+        "max_chars": 12000
+      },
+      "position": {
+        "x": 360,
+        "y": 1300
+      }
+    },
+    {
+      "id": "repair_answer",
+      "type": "agent",
+      "config": {
+        "agent_id": "00000000-0000-4000-8000-000000000091"
+      },
+      "position": {
+        "x": 720,
+        "y": 1300
+      },
+      "label": "Odpowiedź po poprawce (agent)"
+    },
+    {
+      "id": "repair_check",
+      "type": "rag_answer_check",
+      "config": {
+        "rejected_notice": "{answer}\n\n**Uwaga — odpowiedź niepotwierdzona.** Weryfikator nie znalazł pełnego pokrycia w cytowanych fragmentach: {reason} Sprawdź to w dokumencie, zanim się na tym oprzesz."
+      },
+      "position": {
+        "x": 1080,
+        "y": 1300
+      }
+    },
+    {
+      "id": "repair_checker",
+      "type": "agent",
+      "config": {
+        "agent_id": "00000000-0000-4000-8000-000000000098"
+      },
+      "position": {
+        "x": 1440,
+        "y": 1300
+      },
+      "label": "Weryfikator (agent)"
+    },
+    {
+      "id": "repair_verdict",
+      "type": "rag_answer_verdict",
+      "config": {
+        "repair_max_answer_chars": 1200
+      },
+      "position": {
+        "x": 1800,
+        "y": 1300
       }
     },
     {
@@ -69,25 +406,93 @@
         "mode": "stream"
       },
       "position": {
-        "x": 1800,
-        "y": 0
+        "x": 1440,
+        "y": 640
       }
     }
   ],
   "edges": [
     {
-      "from_node": "trigger",
-      "to_node": "hops",
+      "from_node": "seed",
+      "to_node": "embed_query",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "embed_query",
+      "to_node": "graph_seed",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "embedding"
+    },
+    {
+      "from_node": "graph_seed",
+      "to_node": "graph_facts",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "embed_query",
+      "to_node": "retrieve",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "embedding"
+    },
+    {
+      "from_node": "retrieve",
+      "to_node": "rerank",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "json"
+    },
+    {
+      "from_node": "rerank",
+      "to_node": "accumulate",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "json"
+    },
+    {
+      "from_node": "graph_facts",
+      "to_node": "accumulate",
+      "from_port": "full",
+      "to_port": "graph",
+      "data_type": "text"
+    },
+    {
+      "from_node": "accumulate",
+      "to_node": "overview",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "overview",
+      "to_node": "judge",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "judge",
+      "to_node": "verdict",
       "from_port": "text",
       "to_port": "in",
       "data_type": "text"
     },
     {
-      "from_node": "hops",
+      "from_node": "verdict",
+      "to_node": "seed",
+      "kind": "loop_back"
+    },
+    {
+      "from_node": "verdict",
       "to_node": "finalize",
       "from_port": "full",
       "to_port": "in",
-      "data_type": "any"
+      "data_type": "text"
     },
     {
       "from_node": "finalize",
@@ -108,6 +513,139 @@
       "to_node": "out",
       "from_port": "stream",
       "to_port": "text",
+      "data_type": "text"
+    },
+    {
+      "from_node": "check",
+      "to_node": "checker",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "checker",
+      "to_node": "check_verdict",
+      "from_port": "text",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "trigger",
+      "to_node": "planner",
+      "from_port": "text",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "planner",
+      "to_node": "plan",
+      "from_port": "text",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "plan",
+      "to_node": "seed",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "answer",
+      "to_node": "check_gate",
+      "from_port": "text",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "check_gate",
+      "to_node": "check",
+      "from_port": "false",
+      "to_port": "in",
+      "data_type": "any"
+    },
+    {
+      "from_node": "check_verdict",
+      "to_node": "repair_gate",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "repair_gate",
+      "to_node": "repair_seed",
+      "from_port": "true",
+      "to_port": "in",
+      "data_type": "any"
+    },
+    {
+      "from_node": "repair_seed",
+      "to_node": "repair_embed",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "repair_embed",
+      "to_node": "repair_retrieve",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "embedding"
+    },
+    {
+      "from_node": "repair_retrieve",
+      "to_node": "repair_rerank",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "json"
+    },
+    {
+      "from_node": "repair_rerank",
+      "to_node": "repair_accumulate",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "json"
+    },
+    {
+      "from_node": "repair_accumulate",
+      "to_node": "repair_finalize",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "repair_finalize",
+      "to_node": "repair_history",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "repair_history",
+      "to_node": "repair_answer",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "any"
+    },
+    {
+      "from_node": "repair_answer",
+      "to_node": "repair_check",
+      "from_port": "text",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "repair_check",
+      "to_node": "repair_checker",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "repair_checker",
+      "to_node": "repair_verdict",
+      "from_port": "text",
+      "to_port": "in",
       "data_type": "text"
     }
   ]

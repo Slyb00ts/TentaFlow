@@ -6,6 +6,7 @@
 // =============================================================================
 
 pub mod extract;
+pub mod outline;
 pub mod rasterize;
 
 use crate::services::runtime::executor::{DocBlock, DocumentParseResponse};

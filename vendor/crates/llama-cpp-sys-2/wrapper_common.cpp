@@ -11,6 +11,7 @@
 #include "wrapper_utils.h"
 
 #include "common/json.h"
+#include "common/chat.h"
 
 extern "C" llama_rs_status llama_rs_json_schema_to_grammar(
     const char * schema_json,
@@ -26,6 +27,49 @@ extern "C" llama_rs_status llama_rs_json_schema_to_grammar(
         const auto grammar = json_schema_to_grammar(schema, force_gbnf);
         *out_grammar = llama_rs_dup_string(grammar);
         return *out_grammar ? LLAMA_RS_STATUS_OK : LLAMA_RS_STATUS_ALLOCATION_FAILED;
+    } catch (const std::exception &) {
+        return LLAMA_RS_STATUS_EXCEPTION;
+    }
+}
+
+extern "C" llama_rs_status llama_rs_chat_render(
+    const struct llama_model * model,
+    const char ** roles,
+    const char ** contents,
+    size_t num_messages,
+    bool enable_thinking,
+    char ** out_prompt) {
+    if (!model || !roles || !contents || !out_prompt) {
+        return LLAMA_RS_STATUS_INVALID_ARGUMENT;
+    }
+
+    *out_prompt = nullptr;
+    if (!llama_model_chat_template(model, nullptr)) {
+        return LLAMA_RS_STATUS_OK;
+    }
+    try {
+        const auto templates = common_chat_templates_init(model, "");
+        const struct llama_vocab * vocab = llama_model_get_vocab(model);
+
+        common_chat_templates_inputs inputs;
+        inputs.messages.reserve(num_messages);
+        for (size_t i = 0; i < num_messages; ++i) {
+            common_chat_msg message;
+            message.role = roles[i] ? roles[i] : "";
+            message.content = contents[i] ? contents[i] : "";
+            inputs.messages.push_back(std::move(message));
+        }
+        inputs.add_generation_prompt = true;
+        inputs.use_jinja = true;
+        inputs.enable_thinking = enable_thinking;
+        // The tokenizer adds BOS/EOS itself when the vocab asks for them; telling
+        // the renderer so makes it drop the copy the template writes.
+        inputs.add_bos = llama_vocab_get_add_bos(vocab);
+        inputs.add_eos = llama_vocab_get_add_eos(vocab);
+
+        const auto rendered = common_chat_templates_apply(templates.get(), inputs);
+        *out_prompt = llama_rs_dup_string(rendered.prompt.str());
+        return *out_prompt ? LLAMA_RS_STATUS_OK : LLAMA_RS_STATUS_ALLOCATION_FAILED;
     } catch (const std::exception &) {
         return LLAMA_RS_STATUS_EXCEPTION;
     }

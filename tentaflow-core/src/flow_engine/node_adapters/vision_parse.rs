@@ -37,49 +37,47 @@ const INSTRUCTION_TEXT: &str =
 
 pub struct VisionParseNodeAdapter;
 
+/// One page-reading call, fully resolved.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PageReader {
+    pub model: String,
+    pub max_tokens: u32,
+    pub instruction: String,
+    pub temperature: f32,
+}
+
 impl VisionParseNodeAdapter {
     pub fn new() -> Self {
         Self
     }
 
-    /// Model-picking wzorem `llm`: `node.config['model']` > `envelope.meta['model']`
-    /// > domyślny alias `rag-parse`. Alias zawsze istnieje (failover po stronie
-    /// dispatchera), więc — w odróżnieniu od `llm` — brak konfiguracji NIE jest
-    /// błędem; ten node jest częścią flow-ingestu RAG z ustalonym aliasem.
-    pub(crate) fn pick_model(node: &FlowNode, envelope: &FlowEnvelope) -> String {
-        if let Some(m) = node
+    /// How this block reads a page. Prompt, model, temperature and answer
+    /// limit come from the agent the block names (`agent_id`); a setting on
+    /// the block itself wins, and a block with no agent uses the built-in
+    /// instruction for its `tools` mode on the `rag-parse` alias.
+    pub(crate) fn reader(node: &FlowNode) -> Result<PageReader> {
+        let agent = super::block_agent(node)?;
+        Ok(Self::resolve_reader(node, agent.as_ref()))
+    }
+
+    pub(crate) fn resolve_reader(node: &FlowNode, agent: Option<&super::BlockAgent>) -> PageReader {
+        let model = node
             .config
             .get("model")
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
-        {
-            return m.to_string();
-        }
-        if let Some(m) = envelope
-            .meta
-            .get("model")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-        {
-            return m.to_string();
-        }
-        DEFAULT_MODEL.to_string()
-    }
-
-    pub(crate) fn pick_max_tokens(node: &FlowNode, envelope: &FlowEnvelope) -> u32 {
-        node.config
+            .or(agent.and_then(|a| a.model.as_deref()))
+            .unwrap_or(DEFAULT_MODEL)
+            .to_string();
+        let max_tokens = node
+            .config
             .get("max_tokens")
             .and_then(|v| v.as_u64())
-            .or_else(|| envelope.meta.get("max_tokens").and_then(|v| v.as_u64()))
-            .map(|u| u as u32)
+            .and_then(|n| u32::try_from(n).ok())
             .filter(|n| *n > 0)
-            .unwrap_or(DEFAULT_MAX_TOKENS)
-    }
-
-    /// Tryb wyodrębniania: markdown_bbox (domyślny) / markdown → markdown,
-    /// text → czysty tekst.
-    pub(crate) fn instruction(node: &FlowNode) -> &'static str {
-        match node
+            .or(agent.and_then(|a| a.max_tokens))
+            .unwrap_or(DEFAULT_MAX_TOKENS);
+        let built_in = match node
             .config
             .get("tools")
             .and_then(|v| v.as_str())
@@ -87,6 +85,16 @@ impl VisionParseNodeAdapter {
         {
             "text" => INSTRUCTION_TEXT,
             _ => INSTRUCTION_MARKDOWN,
+        };
+        PageReader {
+            model,
+            max_tokens,
+            instruction: agent
+                .and_then(|a| a.prompt.as_deref())
+                .unwrap_or(built_in)
+                .to_string(),
+            // Reading a page is transcription: the default is deterministic.
+            temperature: agent.and_then(|a| a.temperature).unwrap_or(0.0),
         }
     }
 
@@ -112,13 +120,11 @@ pub(crate) async fn parse_image_to_markdown(
     node: &FlowNode,
     envelope: &FlowEnvelope,
     blob_ref: BlobRef,
-    model: String,
-    max_tokens: u32,
-    instruction: &'static str,
+    reader: &PageReader,
 ) -> Result<(String, crate::flow_engine::envelope::TokenUsage)> {
     let messages = vec![ChatMessage::user_multimodal(vec![
         MessagePart::Text {
-            text: instruction.to_string(),
+            text: reader.instruction.clone(),
         },
         MessagePart::Image {
             blob_ref,
@@ -131,10 +137,10 @@ pub(crate) async fn parse_image_to_markdown(
         provenance: ctx.provenance(),
         audio_out: None,
         reasoning_effort: None,
-        model,
+        model: reader.model.clone(),
         messages,
-        temperature: Some(0.0),
-        max_tokens: Some(max_tokens),
+        temperature: Some(reader.temperature),
+        max_tokens: Some(reader.max_tokens),
         top_p: None,
         frequency_penalty: None,
         presence_penalty: None,
@@ -200,9 +206,7 @@ impl NodeAdapter for VisionParseNodeAdapter {
         let envelope = &input.envelope;
 
         let blob_ref = Self::resolve_image_source(envelope)?;
-        let model = Self::pick_model(node, envelope);
-        let max_tokens = Self::pick_max_tokens(node, envelope);
-        let instruction = Self::instruction(node);
+        let reader = Self::reader(node)?;
 
         // Vision-chat: jeden obraz → markdown. Ścieżka (instrukcja + multimodal
         // message + ctx.llm.execute_chat) jest wspólna z batch-owym
@@ -213,9 +217,7 @@ impl NodeAdapter for VisionParseNodeAdapter {
             node,
             envelope,
             blob_ref,
-            model,
-            max_tokens,
-            instruction,
+            &reader,
         )
         .await?;
 
@@ -262,32 +264,34 @@ mod tests {
     }
 
     #[test]
-    fn pick_model_defaults_to_rag_parse() {
-        let env = image_envelope();
-        assert_eq!(
-            VisionParseNodeAdapter::pick_model(&node(json!({})), &env),
-            "rag-parse"
-        );
-        assert_eq!(
-            VisionParseNodeAdapter::pick_model(&node(json!({"model": "nemo"})), &env),
-            "nemo"
-        );
+    fn reader_without_an_agent_uses_the_built_in_instruction() {
+        let plain = VisionParseNodeAdapter::resolve_reader(&node(json!({})), None);
+        assert_eq!(plain.model, "rag-parse");
+        assert_eq!(plain.max_tokens, DEFAULT_MAX_TOKENS);
+        assert_eq!(plain.instruction, INSTRUCTION_MARKDOWN);
+        assert_eq!(plain.temperature, 0.0);
+        let text = VisionParseNodeAdapter::resolve_reader(&node(json!({"tools": "text"})), None);
+        assert_eq!(text.instruction, INSTRUCTION_TEXT);
     }
 
     #[test]
-    fn instruction_switches_on_tools_mode() {
-        assert_eq!(
-            VisionParseNodeAdapter::instruction(&node(json!({"tools": "text"}))),
-            INSTRUCTION_TEXT
+    fn reader_takes_prompt_and_limits_from_the_agent_and_the_block_wins() {
+        let agent = crate::flow_engine::node_adapters::BlockAgent {
+            prompt: Some("Przepisz stronę.".into()),
+            model: Some("agent-vlm".into()),
+            temperature: Some(0.2),
+            max_tokens: Some(8000),
+        };
+        let from_agent = VisionParseNodeAdapter::resolve_reader(&node(json!({})), Some(&agent));
+        assert_eq!(from_agent.model, "agent-vlm");
+        assert_eq!(from_agent.instruction, "Przepisz stronę.");
+        assert_eq!(from_agent.max_tokens, 8000);
+        let pinned = VisionParseNodeAdapter::resolve_reader(
+            &node(json!({"model": "nemo", "max_tokens": 512})),
+            Some(&agent),
         );
-        assert_eq!(
-            VisionParseNodeAdapter::instruction(&node(json!({"tools": "markdown_bbox"}))),
-            INSTRUCTION_MARKDOWN
-        );
-        assert_eq!(
-            VisionParseNodeAdapter::instruction(&node(json!({}))),
-            INSTRUCTION_MARKDOWN
-        );
+        assert_eq!(pinned.model, "nemo");
+        assert_eq!(pinned.max_tokens, 512);
     }
 
     #[test]

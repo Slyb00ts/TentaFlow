@@ -350,26 +350,225 @@ pub fn extract_pdf_text(bytes: &[u8], max_pages: usize) -> Result<PdfTextResult,
     let limit: i32 = max_pages.min(i32::MAX as usize) as i32;
     let limit = limit.min(total);
 
-    let mut markdown = String::new();
-    let mut total_chars: usize = 0;
-    let mut page_count: usize = 0;
+    let mut pages: Vec<String> = Vec::with_capacity(limit as usize);
     for index in 0..limit {
         let page = document.pages().get(index)?;
         // FPDFText: treść warstwy tekstowej tej strony (pusta dla skanu/obrazu).
-        let page_text = page.text()?.all();
-        total_chars += page_text.chars().count();
-        if page_count > 0 {
-            markdown.push_str(PDF_TEXT_PAGE_SEPARATOR);
-        }
-        markdown.push_str(&page_text);
-        page_count += 1;
+        // U+0002 is what pdfium leaves where a word was hyphenated across a
+        // line; kept, it splits the word in two for every search.
+        pages.push(page_text_with_tables(&page.text()?).replace('\u{2}', ""));
     }
+    strip_running_lines(&mut pages);
+    let page_count = pages.len();
+    let total_chars = pages.iter().map(|page| page.chars().count()).sum();
+    let markdown = pages.join(PDF_TEXT_PAGE_SEPARATOR);
 
     Ok(PdfTextResult {
         markdown,
         page_count,
         total_chars,
     })
+}
+
+/// One character of a page with its horizontal extent.
+struct Glyph {
+    c: char,
+    left: f32,
+    right: f32,
+    size: f32,
+}
+
+/// A run of text on one line, apart from its neighbours by a column gap.
+struct Cell {
+    left: f32,
+    right: f32,
+    text: String,
+}
+
+/// Gap between two characters, in font sizes, that separates table cells.
+/// A stretched space of justified text stays well under one font size.
+const CELL_GAP_EM: f32 = 1.5;
+/// Fewer columns read unambiguously as plain text: only from three on can a
+/// row have an empty cell that the flat text silently closes up.
+const MIN_TABLE_COLUMNS: usize = 3;
+
+/// The page's text layer, with tables written as `| cell | cell |` rows.
+///
+/// The plain text layer drops empty cells, so a row "| | 120 000 | 12% … |"
+/// and a row "| 120 000 | | 10 800 zł … |" both start with "120 000" and the
+/// column each number stood in — the whole meaning of the table — is gone.
+/// Character positions give it back. Text outside tables is returned exactly
+/// as the text layer has it.
+fn page_text_with_tables(text: &PdfPageText) -> String {
+    let mut glyphs = Vec::new();
+    for char in text.chars().iter() {
+        let Some(c) = char.unicode_char() else {
+            continue;
+        };
+        // A generated line break or space has no box of its own.
+        let (left, right) = char
+            .loose_bounds()
+            .map(|bounds| (bounds.left().value, bounds.right().value))
+            .unwrap_or((0.0, 0.0));
+        glyphs.push(Glyph {
+            c,
+            left,
+            right,
+            size: char.scaled_font_size().value,
+        });
+    }
+    lay_out_tables(&glyphs)
+}
+
+fn lay_out_tables(glyphs: &[Glyph]) -> String {
+    let lines: Vec<&[Glyph]> = glyphs.split(|glyph| glyph.c == '\n').collect();
+    let cells: Vec<Vec<Cell>> = lines.iter().map(|line| cells_of(line)).collect();
+    let plain = |line: &[Glyph]| -> String { line.iter().map(|glyph| glyph.c).collect() };
+
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut at = 0;
+    while at < lines.len() {
+        let block = cells[at..].iter().take_while(|row| row.len() >= 2).count();
+        let rows = (block >= 2).then(|| table_rows(&cells[at..at + block])).flatten();
+        match rows {
+            Some(rows) => {
+                out.extend(rows.into_iter().map(|row| format!("{row}\r")));
+                at += block;
+            }
+            None => {
+                out.push(plain(lines[at]));
+                at += 1;
+            }
+        }
+    }
+    out.join("\n")
+}
+
+fn cells_of(line: &[Glyph]) -> Vec<Cell> {
+    let mut cells: Vec<Cell> = Vec::new();
+    let mut previous: Option<&Glyph> = None;
+    for glyph in line.iter().filter(|glyph| !glyph.c.is_whitespace() && glyph.right > glyph.left) {
+        let starts_cell = previous.map_or(true, |before| {
+            glyph.left - before.right > CELL_GAP_EM * glyph.size.max(before.size)
+        });
+        match cells.last_mut() {
+            Some(cell) if !starts_cell => {
+                if previous.is_some_and(|before| glyph.left - before.right > 0.15 * glyph.size) {
+                    cell.text.push(' ');
+                }
+                cell.text.push(glyph.c);
+                cell.right = cell.right.max(glyph.right);
+            }
+            _ => cells.push(Cell {
+                left: glyph.left,
+                right: glyph.right,
+                text: glyph.c.to_string(),
+            }),
+        }
+        previous = Some(glyph);
+    }
+    cells
+}
+
+/// Rows of a block of multi-cell lines, or `None` when the block has too few
+/// columns to be a table. Columns grow from the narrowest cells: a cell that
+/// lies over one column belongs to it, a cell over several (a header spanning
+/// them) is written in the first without merging them.
+fn table_rows(block: &[Vec<Cell>]) -> Option<Vec<String>> {
+    let mut by_width: Vec<&Cell> = block.iter().flatten().collect();
+    by_width.sort_by(|a, b| (a.right - a.left).total_cmp(&(b.right - b.left)));
+    let mut columns: Vec<(f32, f32)> = Vec::new();
+    for cell in by_width {
+        let mut over = columns
+            .iter_mut()
+            .filter(|(left, right)| cell.left < *right && *left < cell.right);
+        match (over.next(), over.next()) {
+            (None, _) => columns.push((cell.left, cell.right)),
+            (Some(column), None) => *column = (column.0.min(cell.left), column.1.max(cell.right)),
+            _ => {}
+        }
+    }
+    if columns.len() < MIN_TABLE_COLUMNS {
+        return None;
+    }
+    columns.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Some(
+        block
+            .iter()
+            .map(|row| {
+                let mut texts = vec![String::new(); columns.len()];
+                for cell in row {
+                    let column = columns
+                        .iter()
+                        .position(|(left, right)| cell.left < *right && *left < cell.right)
+                        .unwrap_or(0);
+                    if !texts[column].is_empty() {
+                        texts[column].push(' ');
+                    }
+                    texts[column].push_str(&cell.text);
+                }
+                format!("| {} |", texts.join(" | "))
+            })
+            .collect(),
+    )
+}
+
+/// Removes running headers and footers: a first or last line that, digits
+/// aside, repeats on most pages ("Dziennik Ustaw – 5 – Poz. 1265"). Left in,
+/// such a line lands in the middle of a sentence that crosses the page and is
+/// read as part of the text.
+fn strip_running_lines(pages: &mut [String]) {
+    const MIN_PAGES: usize = 4;
+    const MAX_LINE_CHARS: usize = 120;
+    if pages.len() < MIN_PAGES {
+        return;
+    }
+    let shape = |line: &str| -> Option<String> {
+        let line = line.trim();
+        (!line.is_empty() && line.chars().count() <= MAX_LINE_CHARS).then(|| {
+            line.chars()
+                .map(|c| if c.is_ascii_digit() { '0' } else { c })
+                .collect::<String>()
+                .replace("00", "0")
+                .replace("00", "0")
+        })
+    };
+    for last in [false, true] {
+        let edge = |page: &str| -> Option<String> {
+            let mut lines = page.lines().filter(|line| !line.trim().is_empty());
+            let line = if last { lines.next_back() } else { lines.next() };
+            line.and_then(shape)
+        };
+        let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for page in pages.iter() {
+            if let Some(shape) = edge(page) {
+                *seen.entry(shape).or_default() += 1;
+            }
+        }
+        let Some((running, _)) = seen
+            .into_iter()
+            .filter(|(_, count)| *count * 2 > pages.len())
+            .max_by_key(|(_, count)| *count)
+        else {
+            continue;
+        };
+        for page in pages.iter_mut() {
+            if edge(page).as_deref() != Some(running.as_str()) {
+                continue;
+            }
+            let kept: Vec<&str> = page.lines().collect();
+            let at = if last {
+                kept.iter().rposition(|line| !line.trim().is_empty())
+            } else {
+                kept.iter().position(|line| !line.trim().is_empty())
+            };
+            if let Some(at) = at {
+                let mut kept = kept;
+                kept.remove(at);
+                *page = kept.join("\n");
+            }
+        }
+    }
 }
 
 /// Koduje surowy bufor RGB8 (`w*h*3` bajtów) do PNG. Współdzielone przez
@@ -631,6 +830,67 @@ mod tests {
             2,
             "dwa separatory między trzema stronami"
         );
+    }
+
+    /// Glyphs of `text` starting at `x`, one unit wide each, font size 1.
+    fn glyphs_at(x: f32, text: &str) -> Vec<Glyph> {
+        text.chars()
+            .enumerate()
+            .map(|(i, c)| Glyph {
+                c,
+                left: x + i as f32,
+                right: x + i as f32 + 0.9,
+                size: 1.0,
+            })
+            .collect()
+    }
+
+    fn line(cells: &[(f32, &str)]) -> Vec<Glyph> {
+        let mut glyphs: Vec<Glyph> = cells.iter().flat_map(|(x, text)| glyphs_at(*x, text)).collect();
+        glyphs.push(Glyph { c: '\r', left: 0.0, right: 0.0, size: 1.0 });
+        glyphs.push(Glyph { c: '\n', left: 0.0, right: 0.0, size: 1.0 });
+        glyphs
+    }
+
+    #[test]
+    fn a_table_keeps_the_column_of_each_number_and_its_empty_cells() {
+        let mut glyphs = line(&[(0.0, "Skala:")]);
+        glyphs.extend(line(&[(2.0, "Podstawa_obliczenia"), (40.0, "Podatek")]));
+        glyphs.extend(line(&[(3.0, "ponad"), (15.0, "do")]));
+        glyphs.extend(line(&[(13.0, "120000"), (40.0, "12%_minus_3600")]));
+        glyphs.extend(line(&[(3.0, "120000"), (40.0, "10800+32%")]));
+        glyphs.extend(line(&[(0.0, "Dalszy_tekst.")]));
+        let text = lay_out_tables(&glyphs);
+        let rows: Vec<&str> = text.lines().map(str::trim).collect();
+        assert_eq!(rows[0], "Skala:");
+        assert_eq!(rows[1], "| Podstawa_obliczenia |  | Podatek |");
+        assert_eq!(rows[2], "| ponad | do |  |");
+        assert_eq!(rows[3], "|  | 120000 | 12%_minus_3600 |");
+        assert_eq!(rows[4], "| 120000 |  | 10800+32% |");
+        assert_eq!(rows[5], "Dalszy_tekst.");
+    }
+
+    #[test]
+    fn a_list_with_hanging_labels_is_not_a_table() {
+        let mut glyphs = line(&[(0.0, "1)"), (5.0, "pierwszy_punkt")]);
+        glyphs.extend(line(&[(0.0, "2)"), (5.0, "drugi_punkt")]));
+        let text = lay_out_tables(&glyphs);
+        assert_eq!(text, "1)pierwszy_punkt\r\n2)drugi_punkt\r\n");
+    }
+
+    #[test]
+    fn running_page_headers_are_removed_and_one_off_first_lines_kept() {
+        let mut pages: Vec<String> = (1..=5)
+            .map(|n| {
+                let ending = ["pierwsza", "druga", "trzecia", "czwarta", "piąta"][n - 1];
+                format!("Dziennik Ustaw – {n} – Poz. 2105\r\ntreść strony {n}\r\n{ending}")
+            })
+            .collect();
+        pages[0] = "DZIENNIK USTAW\r\nUSTAWA".to_string();
+        strip_running_lines(&mut pages);
+        assert_eq!(pages[0], "DZIENNIK USTAW\r\nUSTAWA");
+        assert!(pages[1].starts_with("treść strony 2"), "{}", pages[1]);
+        assert!(pages[4].ends_with("piąta"));
     }
 
     #[test]
