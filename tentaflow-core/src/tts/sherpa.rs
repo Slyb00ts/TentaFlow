@@ -226,24 +226,16 @@ fn lay_out(
 }
 
 /// One file of the cache under a name of the prepared directory: a copy
-/// where the engine writes it later, else a hard link (the cache's link is
-/// followed first, so the name is the blob's), and a copy where the system
-/// gives no link.
+/// where the engine writes it later, else one more name of the blob (a copy
+/// where the system gives no link).
 fn place(from: &Path, to: &Path, written_later: bool) -> Result<()> {
-    if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("create dir {}", parent.display()))?;
-    }
-    let blob = std::fs::canonicalize(from).with_context(|| format!("read {}", from.display()))?;
-    if to.exists() {
-        std::fs::remove_file(to).with_context(|| format!("replace {}", to.display()))?;
-    }
-    if !written_later && std::fs::hard_link(&blob, to).is_ok() {
-        return Ok(());
-    }
-    std::fs::copy(&blob, to)
-        .with_context(|| format!("copy {} -> {}", blob.display(), to.display()))?;
-    Ok(())
+    use crate::hub::model_store::{own_copy, second_name};
+    let named = if written_later {
+        own_copy(from, to)
+    } else {
+        second_name(from, to)
+    };
+    named.with_context(|| format!("place {} at {}", from.display(), to.display()))
 }
 
 /// A directory of the cache, file by file, under the prepared directory.

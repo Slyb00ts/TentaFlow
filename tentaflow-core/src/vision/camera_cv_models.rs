@@ -390,12 +390,9 @@ pub async fn ensure_onnx_ocr_bundle(base_url: &str, log_sink: Option<&LogSink>) 
         if let Some(s) = log_sink {
             s.phase("downloading-vision", &format!("Pobieram {}", name));
         }
-        let progress: Option<ProgressFn> = log_sink
-            .cloned()
-            .map(|sink| progress_for_sink(sink, name.to_string()));
 
-        match download_with_progress(&url, &dest, name, progress).await {
-            Ok(_) => {
+        match bring(&url, &dest, name, log_sink).await {
+            Ok(()) => {
                 if let Some(s) = log_sink {
                     s.info(&format!("onnx-ocr: {} pobrany", name));
                 }
@@ -415,6 +412,53 @@ pub async fn ensure_onnx_ocr_bundle(base_url: &str, log_sink: Option<&LogSink>) 
     }
 
     Ok(())
+}
+
+/// The repository, revision and path a Hugging Face download URL names
+/// (`https://huggingface.co/<org>/<name>/resolve/<revision>/<path>`).
+fn hub_address(url: &str) -> Option<(&str, &str, &str)> {
+    let rest = url.strip_prefix("https://huggingface.co/")?;
+    let (repository, rest) = rest.split_once("/resolve/")?;
+    let (revision, path) = rest.split_once('/')?;
+    let whole = repository.split('/').count() == 2 && !revision.is_empty() && !path.is_empty();
+    whole.then_some((repository, revision, path))
+}
+
+/// **Brings one file of a bundle to `dest`.** A Hugging Face file comes
+/// through the node's one store into the hub cache at the models root, where
+/// every engine keeps a repository's files, and `dest` (the name the runners
+/// and the peers' bundle endpoints read) is one more name of its bytes. A
+/// file of any other address is downloaded to `dest`.
+async fn bring(url: &str, dest: &Path, name: &str, log_sink: Option<&LogSink>) -> Result<()> {
+    let Some((repository, revision, path)) = hub_address(url) else {
+        let progress: Option<ProgressFn> = log_sink
+            .cloned()
+            .map(|sink| progress_for_sink(sink, name.to_string()));
+        return download_with_progress(url, dest, name, progress)
+            .await
+            .map(drop);
+    };
+    let snapshot = crate::hub::model_store::ModelStore::shared()
+        .fetch_at_to_log(
+            repository,
+            revision,
+            None,
+            crate::hub::model_store::ModelDownloadSelection::Files(vec![path.to_string()]),
+            log_sink,
+            "vision",
+        )
+        .await
+        .map_err(|e| anyhow!(e))?;
+    crate::hub::model_store::second_name(&snapshot.join(path), dest)
+        .map_err(|e| anyhow!("name {} in {}: {}", name, dest.display(), e))
+}
+
+/// The hub cache's copy of a file whose bytes its pin refused is dropped, so
+/// the next deploy fetches the file again and not the same bytes.
+fn forget_hub_copy(url: &str) {
+    if let Some((repository, revision, path)) = hub_address(url) {
+        crate::hub::model_store::ModelStore::shared().forget_file_at(repository, revision, path);
+    }
 }
 
 fn bundle(engine_id: &str) -> Option<&'static CvBundle> {
@@ -553,6 +597,7 @@ pub async fn ensure_bundle(
                 }
                 std::fs::remove_file(&dest)
                     .map_err(|e| anyhow!("remove stale {}: {}", dest.display(), e))?;
+                forget_hub_copy(pin.url);
                 missing.push(f);
             }
         }
@@ -580,17 +625,15 @@ pub async fn ensure_bundle(
         if let Some(s) = log_sink {
             s.phase("downloading-vision", &format!("Pobieram {}", name));
         }
-        let progress: Option<ProgressFn> = log_sink
-            .cloned()
-            .map(|sink| progress_for_sink(sink, name.to_string()));
 
-        download_with_progress(&url, &dest, name, progress)
+        bring(&url, &dest, name, log_sink)
             .await
             .map_err(|e| anyhow!("download {} from {}: {}", name, url, e))?;
 
         if let Some(pin) = f.upstream {
             if !sha256_matches(&dest, pin.sha256).await? {
                 let _ = std::fs::remove_file(&dest);
+                forget_hub_copy(&url);
                 return Err(anyhow!(
                     "camera-CV '{}': {} from {} does not match its pinned sha256 {} — \
                      file deleted, deploy aborted",
@@ -1496,6 +1539,59 @@ mod tests {
         assert!(per_file_ceiling(TOTAL_IMPORT_LIMIT + 1, 0).is_err());
         // A full cumulative budget rejects the next file.
         assert!(per_file_ceiling(1, TOTAL_IMPORT_LIMIT).is_err());
+    }
+
+    #[test]
+    fn a_hub_files_url_names_its_repository_revision_and_path() {
+        assert_eq!(
+            hub_address(MOVENET.upstream.unwrap().url),
+            Some((
+                "Xenova/movenet-singlepose-lightning",
+                "ed0f314bb7356fd1dbf1e4f52c2d40791bf6534f",
+                "onnx/model.onnx"
+            ))
+        );
+        assert_eq!(
+            hub_address(YUNET.upstream.unwrap().url),
+            Some((
+                "opencv/face_detection_yunet",
+                "main",
+                "face_detection_yunet_2023mar.onnx"
+            ))
+        );
+        // A release of another host, and a hub address that names no file.
+        assert_eq!(hub_address(YOLOX_TINY.upstream.unwrap().url), None);
+        assert_eq!(hub_address("https://huggingface.co/org/name/resolve/main"), None);
+        assert_eq!(hub_address("https://huggingface.co/org/resolve/main/file.onnx"), None);
+    }
+
+    /// The gesture bundle from the real hub: every Hugging Face file lies in
+    /// the hub cache at the models root and the vision directory's name is
+    /// one more name of the blob.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "needs the network"]
+    async fn the_gesture_bundles_hub_files_lie_in_the_nodes_hub_cache() {
+        use std::os::unix::fs::MetadataExt;
+        let root = crate::paths::TestModelsRoot::new();
+        ensure_bundle("gesture-cv", "", None, None).await.unwrap();
+        for (file, repository) in [
+            (MOVENET_FILE, "models--Xenova--movenet-singlepose-lightning"),
+            (PALM_DETECTION_FILE, "models--opencv--palm_detection_mediapipe"),
+            (HAND_LANDMARK_FILE, "models--opencv--handpose_estimation_mediapipe"),
+        ] {
+            let named = vision_models_dir().join(file);
+            assert!(named.starts_with(root.dir.path()));
+            let blobs = root.dir.path().join(repository).join("blobs");
+            let shared = std::fs::read_dir(&blobs)
+                .unwrap_or_else(|missing| panic!("{}: {missing}", blobs.display()))
+                .flatten()
+                .any(|blob| blob.metadata().unwrap().ino() == named.metadata().unwrap().ino());
+            assert!(shared, "{file} is a name of a blob of {repository}");
+            println!("LIVE_GESTURE {} {} bytes", file, named.metadata().unwrap().len());
+        }
+        // A second deploy finds every file and asks nobody.
+        ensure_bundle("gesture-cv", "", None, None).await.unwrap();
     }
 
     #[test]

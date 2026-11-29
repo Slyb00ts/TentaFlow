@@ -22,6 +22,8 @@ use tracing::{debug, info, warn};
 
 const HUB: &str = "https://huggingface.co";
 const USER_AGENT: &str = "TentaFlow-AI/1.0";
+/// The branch a download reads where its caller names no revision.
+const MAIN: &str = "main";
 
 /// The hub cache of the node.
 #[derive(Debug, Clone)]
@@ -141,8 +143,26 @@ impl ModelStore {
         progress_tx: mpsc::Sender<DownloadProgress>,
         selection: ModelDownloadSelection,
     ) -> Result<PathBuf, String> {
+        self.download_at(model_id, MAIN, hf_token, progress_tx, selection)
+            .await
+    }
+
+    /// The same for the revision the caller names: a branch, or the commit
+    /// an engine pins its files to. A commit's snapshot is named by the
+    /// commit, as the hub's own library names it, and no branch is written.
+    async fn download_at(
+        &self,
+        model_id: &str,
+        named: &str,
+        hf_token: Option<&str>,
+        progress_tx: mpsc::Sender<DownloadProgress>,
+        selection: ModelDownloadSelection,
+    ) -> Result<PathBuf, String> {
         if !valid_hf_relative_path(model_id) {
             return Err(format!("invalid model repository '{model_id}'"));
+        }
+        if !valid_revision(named) {
+            return Err(format!("invalid revision '{named}' of {model_id}"));
         }
         // Files may be many GB: no overall timeout, only a connect timeout so
         // a dead connection does not hang the deploy.
@@ -154,11 +174,11 @@ impl ModelStore {
         // A hub that does not answer (no network, a busy or failing server)
         // is no reason to refuse what the cache holds: a node starts its
         // engines without the network. A hub that answers "no" is believed.
-        let revision = match self.revision(model_id, hf_token).await {
+        let revision = match self.revision(model_id, named, hf_token).await {
             Ok(revision) => revision,
             Err(Unanswered::Silent(why)) => {
                 return self
-                    .held_without_the_hub(model_id, &selection)
+                    .held_without_the_hub(model_id, named, &selection)
                     .ok_or(why);
             }
             Err(Unanswered::Refused(why)) => return Err(why),
@@ -209,10 +229,12 @@ impl ModelStore {
             link_snapshot(&repo_dir, &revision.sha, &sibling.rfilename, blob_name)
                 .map_err(|e| format!("Cannot link {}: {e}", sibling.rfilename))?;
         }
-        let refs = repo_dir.join("refs");
-        std::fs::create_dir_all(&refs)
-            .and_then(|()| std::fs::write(refs.join("main"), &revision.sha))
-            .map_err(|e| format!("Cannot write {}: {e}", refs.display()))?;
+        if !is_commit(named) {
+            let refs = repo_dir.join("refs");
+            std::fs::create_dir_all(&refs)
+                .and_then(|()| std::fs::write(refs.join(named), &revision.sha))
+                .map_err(|e| format!("Cannot write {}: {e}", refs.display()))?;
+        }
 
         let snapshot = repo_dir.join("snapshots").join(&revision.sha);
         info!(model_id = %model_id, path = %snapshot.display(), "model in the hub cache");
@@ -229,7 +251,7 @@ impl ModelStore {
         if !valid_hf_relative_path(model_id) {
             return Err(format!("invalid model repository '{model_id}'"));
         }
-        match self.revision(model_id, hf_token).await {
+        match self.revision(model_id, MAIN, hf_token).await {
             Ok(revision) => Ok(revision
                 .siblings
                 .into_iter()
@@ -239,10 +261,11 @@ impl ModelStore {
         }
     }
 
-    /// The commit of a repository's `main` and its files, asked of the hub.
+    /// The commit of a repository's revision and its files, asked of the hub.
     async fn revision(
         &self,
         model_id: &str,
+        named: &str,
         hf_token: Option<&str>,
     ) -> Result<Revision, Unanswered> {
         use Unanswered::{Refused, Silent};
@@ -252,8 +275,8 @@ impl ModelStore {
             .build()
             .map_err(|e| Refused(format!("HTTP client error: {e}")))?;
         let url = format!(
-            "{}/api/models/{}/revision/main?blobs=true",
-            self.endpoint, model_id
+            "{}/api/models/{}/revision/{}?blobs=true",
+            self.endpoint, model_id, named
         );
         let mut request = api_client.get(&url).header("User-Agent", USER_AGENT);
         if let Some(token) = hf_token {
@@ -274,7 +297,7 @@ impl ModelStore {
             .json()
             .await
             .map_err(|e| Refused(format!("HF revision parse error: {e}")))?;
-        if revision.sha.len() != 40 || !is_hex(&revision.sha) {
+        if !is_commit(&revision.sha) {
             return Err(Refused(format!("HF API named no commit for {model_id}")));
         }
         Ok(revision)
@@ -284,7 +307,23 @@ impl ModelStore {
     /// network: `None` until a download has brought it.
     pub fn held_file(&self, model_id: &str, path: &str) -> Option<PathBuf> {
         let named = ModelDownloadSelection::Files(vec![path.to_string()]);
-        Some(self.held(model_id, &named)?.join(path))
+        Some(self.held(model_id, MAIN, &named)?.join(path))
+    }
+
+    /// **Forgets a file of the cache whose bytes turned out wrong** (an
+    /// engine's own pin refused them): the blob and its snapshot entry go, so
+    /// the next download fetches the file again. Other names of the bytes
+    /// are their holders' to remove.
+    pub fn forget_file_at(&self, model_id: &str, named: &str, path: &str) {
+        let selection = ModelDownloadSelection::Files(vec![path.to_string()]);
+        let Some(snapshot) = self.held(model_id, named, &selection) else {
+            return;
+        };
+        let entry = snapshot.join(path);
+        if let Ok(blob) = std::fs::canonicalize(&entry) {
+            let _ = std::fs::remove_file(blob);
+        }
+        let _ = std::fs::remove_file(entry);
     }
 
     /// The cache's answer to a download the hub did not answer, said in the
@@ -292,9 +331,10 @@ impl ModelStore {
     fn held_without_the_hub(
         &self,
         model_id: &str,
+        named: &str,
         selection: &ModelDownloadSelection,
     ) -> Option<PathBuf> {
-        let held = self.held(model_id, selection)?;
+        let held = self.held(model_id, named, selection)?;
         warn!(
             model_id = %model_id,
             path = %held.display(),
@@ -303,21 +343,31 @@ impl ModelStore {
         Some(held)
     }
 
-    /// **What the cache holds of a selection**: the snapshot `refs/main`
-    /// names, where the selection finds its files in it (every part of a
+    /// **What the cache holds of a selection**: the snapshot of the commit
+    /// (the one a branch's `refs/` entry names, or the commit asked for),
+    /// where the selection finds its files in it (every part of a
     /// split GGUF). A selection of named files is proved by the files; a
     /// directory is believed where it holds a file, and its engine names
     /// what it lacks. "Every file of the repository" is the hub's to list,
     /// so it is not answered here: the snapshot may hold a narrower
     /// selection of the same commit.
-    fn held(&self, model_id: &str, selection: &ModelDownloadSelection) -> Option<PathBuf> {
+    fn held(
+        &self,
+        model_id: &str,
+        named: &str,
+        selection: &ModelDownloadSelection,
+    ) -> Option<PathBuf> {
         if matches!(selection, ModelDownloadSelection::All) {
             return None;
         }
         let repo_dir = self.repo_dir(model_id);
-        let commit = std::fs::read_to_string(repo_dir.join("refs").join("main")).ok()?;
+        let commit = if is_commit(named) {
+            named.to_string()
+        } else {
+            std::fs::read_to_string(repo_dir.join("refs").join(named)).ok()?
+        };
         let commit = commit.trim();
-        if commit.len() != 40 || !is_hex(commit) {
+        if !is_commit(commit) {
             return None;
         }
         let snapshot = repo_dir.join("snapshots").join(commit);
@@ -428,6 +478,20 @@ impl ModelStore {
         log: Option<&crate::services::deploy::LogSink>,
         tag: &str,
     ) -> Result<PathBuf, String> {
+        self.fetch_at_to_log(model_id, MAIN, hf_token, selection, log, tag)
+            .await
+    }
+
+    /// The same for a revision the caller names (a commit an engine pins).
+    pub async fn fetch_at_to_log(
+        &self,
+        model_id: &str,
+        named: &str,
+        hf_token: Option<&str>,
+        selection: ModelDownloadSelection,
+        log: Option<&crate::services::deploy::LogSink>,
+        tag: &str,
+    ) -> Result<PathBuf, String> {
         if let Some(log) = log {
             log.phase("download-model", &format!("[{tag}] downloading {model_id}"));
         }
@@ -446,7 +510,7 @@ impl ModelStore {
             }
         });
         let fetched = self
-            .download_model_selection(model_id, hf_token, progress_tx, selection)
+            .download_at(model_id, named, hf_token, progress_tx, selection)
             .await;
         let _ = shown.await;
         fetched
@@ -777,6 +841,56 @@ fn symlink(_relative: &str, _pointer: &Path) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
+/// A full commit id, as against a branch's name.
+fn is_commit(named: &str) -> bool {
+    named.len() == 40 && is_hex(named)
+}
+
+/// A branch's or a commit's name as a download may ask it: one path segment
+/// of the characters such names are made of.
+fn valid_revision(named: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    !named.is_empty() && named != "." && named != ".." && named.chars().all(plain)
+}
+
+/// **One more name of a cache file's bytes**, for an engine that reads its
+/// files by names of its own: `to` becomes a hard link of the blob behind
+/// `file` (the cache's link is followed first), and a copy where the system
+/// gives no link. A file at `to` is replaced.
+pub(crate) fn second_name(file: &Path, to: &Path) -> std::io::Result<()> {
+    name_at(file, to, true)
+}
+
+/// **A copy of a cache file under an engine's own name**, for a file the
+/// engine writes afterwards: the cache's bytes stay as they are.
+pub(crate) fn own_copy(file: &Path, to: &Path) -> std::io::Result<()> {
+    name_at(file, to, false)
+}
+
+/// The name is made beside `to` and takes its place in one step. Nothing is
+/// ever copied onto `to` itself: `to` may already be a name of the blob (two
+/// deploys of one engine at once), and a copy onto it would empty the blob.
+fn name_at(file: &Path, to: &Path, shared: bool) -> std::io::Result<()> {
+    static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let blob = std::fs::canonicalize(file)?;
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let turn = TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut beside = to.as_os_str().to_owned();
+    beside.push(format!(".{}-{turn}.naming", std::process::id()));
+    let beside = PathBuf::from(beside);
+    let _ = std::fs::remove_file(&beside);
+    if !shared || std::fs::hard_link(&blob, &beside).is_err() {
+        std::fs::copy(&blob, &beside)?;
+    }
+    let placed = std::fs::rename(&beside, to);
+    // A rename onto another name of the same bytes does nothing and leaves
+    // the name it was given.
+    let _ = std::fs::remove_file(&beside);
+    placed
+}
+
 fn is_hex(text: &str) -> bool {
     !text.is_empty() && text.len() <= 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -1101,6 +1215,130 @@ mod tests {
             .unwrap()
             .join("model.gguf");
         assert_eq!(std::fs::read(file).unwrap(), weights);
+    }
+
+    /// **A file an engine pins to a commit lands in that commit's snapshot**,
+    /// as the hub's own library keeps it: no branch is written for it, bytes
+    /// an engine's pin refused are fetched again, and a node without the hub
+    /// is answered from the snapshot.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_pinned_commits_file_lands_in_its_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        let weights = b"pinned weights".to_vec();
+        let pinned = "89abcdef0123456789abcdef0123456789abcdef";
+        Mock::given(method("GET"))
+            .and(path(format!("/api/models/org/name/revision/{pinned}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "sha": pinned,
+                "siblings": [{"rfilename": "onnx/model.onnx", "size": weights.len(),
+                              "blobId": "cc33",
+                              "lfs": {"sha256": hex_sha256(&weights), "size": weights.len()}}]
+            })))
+            .up_to_n_times(2)
+            .mount(&server)
+            .await;
+        // After its two answers the hub is a failing server.
+        Mock::given(method("GET"))
+            .and(path(format!("/api/models/org/name/revision/{pinned}")))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/org/name/resolve/{pinned}/onnx/model.onnx")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(weights.clone()))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let store = store_at(dir.path(), &server);
+        let named = || ModelDownloadSelection::Files(vec!["onnx/model.onnx".into()]);
+        let snapshot = store
+            .fetch_at_to_log("org/name", pinned, None, named(), None, "test")
+            .await
+            .unwrap();
+        let repo = dir.path().join("models--org--name");
+        assert_eq!(snapshot, repo.join("snapshots").join(pinned));
+        assert_eq!(std::fs::read(snapshot.join("onnx/model.onnx")).unwrap(), weights);
+        assert!(!repo.join("refs").exists(), "a commit is no branch");
+
+        // Bytes an engine's pin refused are forgotten and fetched again.
+        let blob = repo.join("blobs").join(hex_sha256(&weights));
+        store.forget_file_at("org/name", pinned, "onnx/model.onnx");
+        assert!(!blob.exists() && !snapshot.join("onnx/model.onnx").exists());
+        store
+            .fetch_at_to_log("org/name", pinned, None, named(), None, "test")
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&blob).unwrap(), weights);
+
+        // A hub that does not answer: the commit's snapshot is the answer.
+        let held = store
+            .fetch_at_to_log("org/name", pinned, None, named(), None, "test")
+            .await
+            .unwrap();
+        assert_eq!(held, snapshot);
+        let refused = store
+            .fetch_at_to_log("org/name", "a/branch", None, named(), None, "test")
+            .await;
+        assert!(refused.unwrap_err().contains("invalid revision"));
+    }
+
+    /// A revision is one plain name: nothing of a URL's or a path's syntax.
+    #[test]
+    fn a_revision_is_one_plain_name() {
+        for named in ["main", "v1.0", "refs-pr-3", "89abcdef0123456789abcdef0123456789abcdef"] {
+            assert!(valid_revision(named), "{named}");
+        }
+        for odd in ["a/branch", "main?download=true", "main#x", "a b", "..", ".", "", "%2e"] {
+            assert!(!valid_revision(odd), "{odd}");
+        }
+    }
+
+    /// **An engine's own name for a cache file never costs the cache its
+    /// bytes.** The name is a second name of the blob; named again where it
+    /// is the blob's already (two deploys at once end there), the blob is
+    /// whole and nothing is left beside it; a copy is a file of its own.
+    #[cfg(unix)]
+    #[test]
+    fn an_engines_own_name_leaves_the_blob_whole() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let weights = b"the weights".to_vec();
+        let blob = dir.path().join("models--org--name/blobs/aa11");
+        let entry = dir.path().join("models--org--name/snapshots/c0/onnx/model.onnx");
+        std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        std::fs::write(&blob, &weights).unwrap();
+        std::os::unix::fs::symlink("../../../blobs/aa11", &entry).unwrap();
+        let inode = |path: &Path| std::fs::metadata(path).unwrap().ino();
+
+        let own = dir.path().join("vision/model.onnx");
+        second_name(&entry, &own).unwrap();
+        assert_eq!(inode(&own), inode(&blob));
+        second_name(&entry, &own).unwrap();
+        assert_eq!(std::fs::read(&blob).unwrap(), weights);
+        assert_eq!(inode(&own), inode(&blob));
+
+        let stale = dir.path().join("vision/stale.onnx");
+        std::fs::write(&stale, b"x").unwrap();
+        second_name(&entry, &stale).unwrap();
+        assert_eq!(inode(&stale), inode(&blob));
+
+        let copy = dir.path().join("vision/copy.onnx");
+        own_copy(&entry, &copy).unwrap();
+        own_copy(&entry, &own).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), weights);
+        assert_ne!(inode(&copy), inode(&blob));
+        assert_ne!(inode(&own), inode(&blob));
+        assert_eq!(std::fs::read(&blob).unwrap(), weights);
+
+        let mut names: Vec<_> = std::fs::read_dir(dir.path().join("vision"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["copy.onnx", "model.onnx", "stale.onnx"]);
     }
 
     /// **A blob is its owner's alone to write**, whatever mode the system
