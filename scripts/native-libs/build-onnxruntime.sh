@@ -2,19 +2,29 @@
 # =============================================================================
 # File: scripts/native-libs/build-onnxruntime.sh
 # Purpose: Provisions ONNX Runtime into native-libs/<platform>/. Default mode
-#          downloads the official prebuilt release (GPU variant on
+#          downloads Microsoft's official NuGet packages (GPU variant on
 #          linux-x86_64 and on Windows hosts with an NVIDIA GPU: the runtime
 #          plus the CUDA/TensorRT provider libs, so the `ort` crate with
 #          load-dynamic can register TensorRT/CUDA EPs). `--from-source` builds
 #          from the pinned tag with native SM cubins.
 #
-# Every version and checksum used here (ONNX Runtime archives, the aarch64 GPU
+# Microsoft took the microsoft/onnxruntime repository off GitHub, so its
+# release archives no longer exist. NuGet is the one remaining official source
+# of prebuilt runtimes: `Microsoft.ML.OnnxRuntime` carries the headers and the
+# CPU runtime of every desktop platform, `Microsoft.ML.OnnxRuntime.Gpu.Linux` /
+# `.Gpu.Windows` the x64 CUDA 13 runtime with its providers (no headers, so the
+# CPU package is always fetched for them). NuGet names the runtimes without a
+# version; the layout below restores the versioned file plus its SONAME /
+# install-name links that the consumers rely on.
+#
+# Every version and checksum used here (ONNX Runtime packages, the aarch64 GPU
 # wheel, TensorRT/cuDNN/CUDA wheels) comes from scripts/versions.env.
 #
 # NVIDIA B300 (Blackwell Ultra, SM_103) notes:
 #   - SM_103 needs the CUDA 13 toolchain and TensorRT >= 10.13. The official
-#     `gpu_cuda13` release artifact is built against CUDA 13 / cuDNN 9 and its
-#     TensorRT EP loads nvinfer 10 at runtime.
+#     GPU packages are built against CUDA 13 / cuDNN 9 and their TensorRT EP
+#     loads nvinfer 10 at runtime. There is no CUDA 12 build of ONNX Runtime
+#     anywhere any more: a host whose driver tops out at CUDA 12 is refused.
 #   - The TensorRT + cuDNN runtimes are vendored below, so the only host
 #     requirement left is an NVIDIA R580+ driver (CUDA 13 compatible). If the
 #     TRT EP still cannot load at runtime, detector code falls back to the
@@ -26,8 +36,8 @@
 #     build toolchain.
 #
 # NVIDIA GB10 (Grace-Blackwell, DGX Spark, aarch64/sbsa, SM_121) notes:
-#   - Microsoft ships NO aarch64 ONNX Runtime GPU tarball — only x64 GPU
-#     archives. The aarch64 GPU runtime comes from the official PyPI
+#   - Microsoft ships NO aarch64 ONNX Runtime GPU package — only x64 GPU
+#     packages. The aarch64 GPU runtime comes from the official PyPI
 #     `onnxruntime-gpu` manylinux aarch64 wheel of the same ONNXRUNTIME_REF,
 #     built against CUDA 13 (cudart/cublas 13) with cuDNN 9 loaded at run time.
 #     Its `libonnxruntime_providers_cuda.so` carries SASS for sm_87, sm_89,
@@ -36,8 +46,8 @@
 #     Ampere (sm_80/sm_86) has no CUDA EP.
 #   - The base libonnxruntime.so comes from the SAME wheel so the provider
 #     bridge ABI matches (provider libs are NOT ABI-stable across ORT minors).
-#     The wheel has no C headers; they come from Microsoft's CPU aarch64
-#     tarball of the same version, which sherpa-onnx compiles against.
+#     The wheel has no C headers; they come from Microsoft's CPU NuGet
+#     package of the same version, which sherpa-onnx compiles against.
 #   - The wheel has no TensorRT EP, so TensorRT is never vendored on aarch64.
 #     GB10 hosts have the CUDA 13 sbsa toolkit at /usr/local/cuda (in
 #     ldconfig), so only cuDNN 9 (aarch64) is vendored by default; the toolkit
@@ -65,9 +75,10 @@
 # Env knobs:
 #   ONNXRUNTIME_MODE       dynamic (default) | source
 #   ONNXRUNTIME_GPU        1 | 0. Default: 1 on linux-x86_64, on Windows 1 only
-#                          when an NVIDIA GPU is visible (the GPU archive plus
+#                          when an NVIDIA GPU is visible (the GPU package plus
 #                          its NVIDIA runtimes is ~3 GB a Vulkan box never uses)
-#   ONNXRUNTIME_CUDA       auto (default) | 12 | 13 — prebuilt CUDA variant
+#   ONNXRUNTIME_CUDA       auto (default) | 13 — CUDA line of the prebuilt GPU
+#                          runtime; 13 is the only one published, 12 is refused
 #   ONNXRUNTIME_CUDA_ARCHS CMAKE_CUDA_ARCHITECTURES for source builds
 #                          (default: 103 = B300)
 #   CUDA_HOME / TENSORRT_HOME  toolchain roots for source builds
@@ -137,15 +148,6 @@ verify_checksum() {
   echo ">>> SHA-256 verified: $(basename "$path")"
 }
 
-# onnxruntime-<os-arch-variant>-<version>.<ext> -> ONNXRUNTIME_SHA256_<OS_ARCH_VARIANT>
-archive_checksum() {
-  local archive="$1" stem
-  stem="${archive#onnxruntime-}"
-  stem="${stem%-"${ONNXRUNTIME_REF#v}".tgz}"
-  stem="${stem%-"${ONNXRUNTIME_REF#v}".zip}"
-  pinned_checksum "ONNXRUNTIME_SHA256_$(printf '%s' "$stem" | tr 'a-z-' 'A-Z_')" ONNXRUNTIME_REF
-}
-
 download_cached() {
   local url="$1"
   local dest="$2"
@@ -174,6 +176,19 @@ resolve_nvidia_wheel() {
   printf '%s\n' "$filename"
 }
 
+# Downloads and verifies one ONNX Runtime NuGet package of ONNXRUNTIME_REF;
+# prints its local path. $2 names its checksum key in versions.env.
+fetch_ort_nuget() {
+  local id="$1" checksum_key="$2" version lower expected path
+  version="${ONNXRUNTIME_REF#v}"
+  lower="$(printf '%s' "$id" | tr 'A-Z' 'a-z')"
+  expected="$(pinned_checksum "$checksum_key" ONNXRUNTIME_REF)" || return 1
+  path="$NATIVE_CACHE/downloads/$lower.$version.nupkg"
+  download_cached "https://api.nuget.org/v3-flatcontainer/$lower/$version/$lower.$version.nupkg" "$path" >&2 || return 1
+  verify_checksum "$path" "$expected" >&2 || return 1
+  printf '%s\n' "$path"
+}
+
 # Downloads and verifies one NVIDIA wheel; prints its local path.
 # $2 names the version variable, $3 the component in its checksum key
 # (NVIDIA_WHEEL_SHA256_<component>_<platform>).
@@ -189,18 +204,21 @@ fetch_nvidia_wheel() {
   printf '%s\n' "$path"
 }
 
-# Extracts wheel members matching a python regex flat (basename only) into a
-# directory. Wheels are plain zips; Python is already a script prerequisite.
-extract_wheel_members() {
-  local wheel_path="$1"
+# Extracts zip members matching a python regex flat (basename only) into a
+# directory, with file mode $4 (octal, default 755). Wheels and NuGet packages
+# are plain zips; Python is already a script prerequisite.
+extract_zip_members() {
+  local zip_path="$1"
   local pattern="$2"
   local dest="$3"
-  WHEEL="$wheel_path" PATTERN="$pattern" DEST="$dest" "$(python_cmd)" - <<'PYEOF'
+  local mode="${4:-755}"
+  ARCHIVE="$zip_path" PATTERN="$pattern" DEST="$dest" MODE="$mode" "$(python_cmd)" - <<'PYEOF'
 import os, re, sys, zipfile
 pattern = re.compile(os.environ["PATTERN"])
 dest = os.environ["DEST"]
+mode = int(os.environ["MODE"], 8)
 extracted = []
-with zipfile.ZipFile(os.environ["WHEEL"]) as zf:
+with zipfile.ZipFile(os.environ["ARCHIVE"]) as zf:
     for info in zf.infolist():
         if info.is_dir() or not pattern.search(info.filename):
             continue
@@ -208,10 +226,10 @@ with zipfile.ZipFile(os.environ["WHEEL"]) as zf:
         with zf.open(info) as src, open(target, "wb") as out:
             while chunk := src.read(1 << 20):
                 out.write(chunk)
-        os.chmod(target, 0o755)
+        os.chmod(target, mode)
         extracted.append((os.path.basename(info.filename), info.file_size))
 if not extracted:
-    print(f"ERROR: no members matching {pattern.pattern} in {os.environ['WHEEL']}", file=sys.stderr)
+    print(f"ERROR: no members matching {pattern.pattern} in {os.environ['ARCHIVE']}", file=sys.stderr)
     sys.exit(1)
 for name, size in sorted(extracted):
     print(f"    {size / 1e6:9.1f} MB  {name}")
@@ -315,7 +333,7 @@ vendor_nvidia_runtimes() {
       required_libs+=(libnvinfer.so.10 libnvonnxparser.so.10)
     fi
     echo ">>> Vendoring TensorRT $TENSORRT_VENDOR_REF runtime (builder resources: ptx${bucket_re//|/, }):"
-    extract_wheel_members "$(native_path "$wheel")" "$trt_pattern" "$native_lib_dir" || return 1
+    extract_zip_members "$(native_path "$wheel")" "$trt_pattern" "$native_lib_dir" || return 1
     # A builder resource MUST have landed: either a monolithic file or at least
     # one per-SM/ptx variant. A typo in TENSORRT_SMS would otherwise ship a
     # runtime that cannot build engines.
@@ -329,7 +347,7 @@ vendor_nvidia_runtimes() {
   wheel="$(fetch_nvidia_wheel nvidia-cudnn-cu13 CUDNN_VENDOR_REF CUDNN)" || return 1
   remove_vendored "$lib_dir" "$CUDNN_GLOB"
   echo ">>> Vendoring cuDNN $CUDNN_VENDOR_REF runtime:"
-  extract_wheel_members "$(native_path "$wheel")" "$CUDNN_MEMBER" "$native_lib_dir" || return 1
+  extract_zip_members "$(native_path "$wheel")" "$CUDNN_MEMBER" "$native_lib_dir" || return 1
   if is_windows_host; then required_libs+=(cudnn64_9.dll); else required_libs+=(libcudnn.so.9); fi
 
   # --- CUDA toolkit runtime libs the EPs need (a driver-only host has no
@@ -344,9 +362,9 @@ vendor_nvidia_runtimes() {
       wheel="$(fetch_nvidia_wheel "$package" "$version_key" "$component")" || return 1
       echo ">>> Vendoring $package ${!version_key}:"
       if is_windows_host; then
-        extract_wheel_members "$(native_path "$wheel")" "^$CUDA_MEMBER_DIR/($windows_re)\$" "$native_lib_dir" || return 1
+        extract_zip_members "$(native_path "$wheel")" "^$CUDA_MEMBER_DIR/($windows_re)\$" "$native_lib_dir" || return 1
       else
-        extract_wheel_members "$wheel" "^$CUDA_MEMBER_DIR/($linux_re)\$" "$lib_dir" || return 1
+        extract_zip_members "$wheel" "^$CUDA_MEMBER_DIR/($linux_re)\$" "$lib_dir" || return 1
       fi
     done <<'EOF'
 CUDART nvidia-cuda-runtime CUDART_VENDOR_REF libcudart\.so\..* cudart64_13\.dll
@@ -430,41 +448,51 @@ provision_aarch64_gpu_ort() {
   verify_checksum "$wheel_path" "$expected" || return 1
   clean_stale_runtime
   echo ">>> Vendoring aarch64 ONNX Runtime GPU ${ONNXRUNTIME_REF#v} (base + shared/cuda providers):"
-  extract_wheel_members "$wheel_path" \
+  extract_zip_members "$wheel_path" \
     '^onnxruntime/capi/(libonnxruntime\.so\..*|libonnxruntime_providers_(shared|cuda)\.so)$' \
     "$lib_dir" || return 1
   link_runtime_sonames
   sanity_check_gpu_linux libonnxruntime_providers_shared.so libonnxruntime_providers_cuda.so
   append_manifest_library "$PLATFORM" "onnxruntime" "dynamic" "$ONNXRUNTIME_REF" \
-    "aarch64 GPU wheel (PyPI onnxruntime-gpu, CUDA 13): CUDA provider with sm_87/sm_89/sm_90a/sm_100/sm_110a/sm_120 SASS, no TensorRT EP; headers from the CPU tarball; ONNXRUNTIME_GPU=0 -> CPU-only Microsoft tarball."
+    "aarch64 GPU wheel (PyPI onnxruntime-gpu, CUDA 13): CUDA provider with sm_87/sm_89/sm_90a/sm_100/sm_110a/sm_120 SASS, no TensorRT EP; headers from NuGet Microsoft.ML.OnnxRuntime; ONNXRUNTIME_GPU=0 -> its CPU-only runtime."
 }
 
-# The linker resolves -lonnxruntime through libonnxruntime.so and the loader
-# resolves DT_NEEDED through the SONAME. The archives carry both as symlinks,
-# which neither copy_matching nor wheel extraction brings along.
+# The linker resolves -lonnxruntime through libonnxruntime.so (.dylib) and
+# the loader resolves DT_NEEDED through the SONAME (the install name on macOS).
+# Neither copy_matching nor zip extraction brings symlinks along, so both are
+# recreated over the one versioned runtime file.
 link_runtime_sonames() {
-  local lib_dir="$NATIVE_ROOT/$PLATFORM/lib-dynamic" real soname
-  real="$(find "$lib_dir" -maxdepth 1 -type f -name 'libonnxruntime.so.*' | sort | tail -n1)"
+  local lib_dir="$NATIVE_ROOT/$PLATFORM/lib-dynamic" real soname link
+  case "$PLATFORM" in
+    macos-*)
+      real="$(find "$lib_dir" -maxdepth 1 -type f -name 'libonnxruntime.*.dylib' | sort | tail -n1)"
+      [ -n "$real" ] && soname="$(otool -D "$real" | sed -n '2s|^@rpath/||p')"
+      link="libonnxruntime.dylib"
+      ;;
+    *)
+      real="$(find "$lib_dir" -maxdepth 1 -type f -name 'libonnxruntime.so.*' | sort | tail -n1)"
+      [ -n "$real" ] && soname="$(readelf -d "$real" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')"
+      link="libonnxruntime.so"
+      ;;
+  esac
   if [ -z "$real" ]; then
-    echo "ERROR: libonnxruntime.so.* missing in $lib_dir" >&2
+    echo "ERROR: versioned libonnxruntime missing in $lib_dir" >&2
     return 1
   fi
-  soname="$(readelf -d "$real" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')"
-  if [ -z "$soname" ] || [ "$soname" = "$(basename "$real")" ]; then
-    echo "ERROR: unexpected SONAME '$soname' of $real" >&2
+  if [ -z "$soname" ] || [ "$soname" = "$(basename "$real")" ] || [ "$soname" = "$link" ]; then
+    echo "ERROR: unexpected SONAME / install name '$soname' of $real" >&2
     return 1
   fi
   ln -sfn "$(basename "$real")" "$lib_dir/$soname"
-  ln -sfn "$soname" "$lib_dir/libonnxruntime.so"
-  echo ">>> Runtime links: libonnxruntime.so -> $soname -> $(basename "$real")"
+  ln -sfn "$soname" "$lib_dir/$link"
+  echo ">>> Runtime links: $link -> $soname -> $(basename "$real")"
 }
 
-# Selects the prebuilt CUDA major for x64 GPU archives. `auto` reads the
+# CUDA major the x64 GPU runtime is provisioned for. `auto` reads the
 # driver-supported CUDA version from nvidia-smi (both the classic "CUDA
-# Version:" and the newer "CUDA UMD Version:" header formats); drivers
-# supporting CUDA 13 get the gpu_cuda13 artifact (required for SM_103/B300),
-# older drivers keep the CUDA 12 artifact. No nvidia-smi -> CUDA 12 (safe on
-# hosts where the archive is provisioned for another machine).
+# Version:" and the newer "CUDA UMD Version:" header formats); no nvidia-smi
+# means the package is provisioned for another machine and takes CUDA 13, the
+# only line Microsoft still publishes.
 detect_cuda_major() {
   local requested="${ONNXRUNTIME_CUDA:-auto}"
   if [ "$requested" != "auto" ]; then
@@ -473,11 +501,7 @@ detect_cuda_major() {
   fi
   local detected
   detected="$(nvidia-smi 2>/dev/null | grep -oE 'CUDA[^:|]*Version[: ]+[0-9]+' | grep -oE '[0-9]+$' | head -n1 || true)"
-  if [ -n "$detected" ] && [ "$detected" -ge 13 ]; then
-    echo 13
-  else
-    echo 12
-  fi
+  echo "${detected:-13}"
 }
 
 # Fails loudly when the GPU archive/build did not produce the provider libs
@@ -544,7 +568,7 @@ sanity_check_gpu_linux() {
   fi
 }
 
-# Windows counterpart: the GPU archive must have delivered the runtime and the
+# Windows counterpart: the GPU package must have delivered the runtime and the
 # three provider DLLs the CUDA/TensorRT EPs are loaded from.
 sanity_check_gpu_windows() {
   local lib_dir="$NATIVE_ROOT/$PLATFORM/lib-dynamic" dll missing=0
@@ -561,7 +585,7 @@ sanity_check_gpu_windows() {
 # Removes stale runtime versions before copying the new one — otherwise after a
 # version bump lib-dynamic holds two files (e.g. libonnxruntime.so.1.26.0 +
 # .1.30.0) and the ort load-dynamic probe picks non-deterministically. A CPU
-# archive after a GPU one must not leave orphaned provider DLLs either.
+# runtime after a GPU one must not leave orphaned provider DLLs either.
 clean_stale_runtime() {
   rm -f "$NATIVE_ROOT/$PLATFORM/lib-dynamic"/libonnxruntime*.so* \
         "$NATIVE_ROOT/$PLATFORM/lib-dynamic"/libonnxruntime*.dylib \
@@ -572,7 +596,7 @@ clean_stale_runtime() {
 # ---------------------------------------------------------------------------
 # Mode: source — shared runtime with CUDA + TensorRT EPs and native cubins for
 # the requested SMs (default 103 = B300). Use when prebuilt PTX JIT startup
-# cost matters; the prebuilt gpu_cuda13 archive is otherwise equivalent.
+# cost matters; the prebuilt CUDA 13 package is otherwise equivalent.
 # ---------------------------------------------------------------------------
 if [ "$MODE" = "source" ]; then
   if [ "$PLATFORM" != "linux-x86_64" ]; then
@@ -613,7 +637,7 @@ if [ "$MODE" = "source" ]; then
 
   mkdir -p "$NATIVE_ROOT/$PLATFORM/include/onnxruntime"
   # Source tree keeps public headers under include/onnxruntime/core/session/;
-  # flatten them to match the prebuilt archive layout consumers expect.
+  # flatten them to match the prebuilt package layout consumers expect.
   copy_matching "$SRC/include/onnxruntime/core/session" "$NATIVE_ROOT/$PLATFORM/include/onnxruntime" -name '*.h'
   copy_matching "$SRC/include/onnxruntime/core/providers/tensorrt" "$NATIVE_ROOT/$PLATFORM/include/onnxruntime" -name '*.h'
   copy_matching "$SRC/include/onnxruntime/core/providers/cuda" "$NATIVE_ROOT/$PLATFORM/include/onnxruntime" -name '*.h'
@@ -630,35 +654,34 @@ if [ "$MODE" = "source" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# linux-aarch64 GPU — Microsoft ships no aarch64 GPU tarball, so a GPU host
-# (nvidia-smi visible) takes the headers from the CPU tarball below and the
+# linux-aarch64 GPU — Microsoft ships no aarch64 GPU package, so a GPU host
+# (nvidia-smi visible) takes the headers from the CPU package below and the
 # runtime from the `onnxruntime-gpu` aarch64 wheel (provision_aarch64_gpu_ort).
-# ONNXRUNTIME_GPU=0 keeps the CPU-only Microsoft aarch64 tarball.
+# ONNXRUNTIME_GPU=0 keeps the CPU-only runtime of the CPU package.
 # ---------------------------------------------------------------------------
 AARCH64_GPU_WHEEL=0
 if [ "$PLATFORM" = "linux-aarch64" ] && [ "${ONNXRUNTIME_GPU:-1}" = "1" ]; then
   if gpu_present; then
     AARCH64_GPU_WHEEL=1
   else
-    echo ">>> No NVIDIA GPU detected on this aarch64 host — provisioning the CPU-only ONNX Runtime tarball (set ONNXRUNTIME_GPU=0 to silence, or run on a GB10 box for the GPU stack)."
+    echo ">>> No NVIDIA GPU detected on this aarch64 host — provisioning the CPU-only ONNX Runtime (set ONNXRUNTIME_GPU=0 to silence, or run on a GB10 box for the GPU stack)."
   fi
 fi
 
 # ---------------------------------------------------------------------------
-# Mode: dynamic (default) — official prebuilt release archive.
+# Mode: dynamic (default) — official prebuilt NuGet packages.
 # ---------------------------------------------------------------------------
-require_cmd curl tar
+require_cmd curl
 VERSION="${ONNXRUNTIME_REF#v}"
-# x64 GPU archives ship — next to the runtime — the providers_{shared,cuda,
+# The x64 GPU packages ship — next to the runtime — the providers_{shared,cuda,
 # tensorrt} libs, so the `ort` crate (load-dynamic, ORT_DYLIB_PATH -> the
 # runtime) can register the TensorRT/CUDA EPs. A system libonnxruntime usually
-# has CUDA at best (or nothing).
-# CUDA variant: `gpu_cuda12` = CUDA 12 / cuDNN 9, `gpu_cuda13` = CUDA 13 /
-# cuDNN 9 / TensorRT >= 10.13 EP — the latter is required for SM_103 (B300);
-# kernels ship as PTX so they also JIT on future SMs. When the runtime cannot
-# load the TRT provider, detector code falls back to the CUDA EP gracefully.
+# has CUDA at best (or nothing). They are built against CUDA 13 / cuDNN 9 /
+# TensorRT >= 10.13 (required for SM_103, B300); kernels ship as PTX so they
+# also JIT on future SMs. When the runtime cannot load the TRT provider,
+# detector code falls back to the CUDA EP gracefully.
 # Force CPU-only with ONNXRUNTIME_GPU=0.
-# macos-arm64: the osx-arm64 archive has the CoreML EP built in (Metal/ANE) —
+# macos-arm64: the osx-arm64 runtime has the CoreML EP built in (Metal/ANE) —
 # no GPU variant exists or is needed.
 case "$PLATFORM" in
   windows-*)
@@ -668,64 +691,52 @@ case "$PLATFORM" in
     ;;
   *) ONNXRUNTIME_GPU="${ONNXRUNTIME_GPU:-1}" ;;
 esac
-GPU_ARCHIVE=0
+case "$PLATFORM" in
+  linux-x86_64)   NUGET_RID="linux-x64" ;;
+  linux-aarch64)  NUGET_RID="linux-arm64" ;;
+  macos-arm64)    NUGET_RID="osx-arm64" ;;
+  windows-x86_64) NUGET_RID="win-x64" ;;
+  *) echo "No official ONNX Runtime package for $PLATFORM" >&2; exit 1 ;;
+esac
+GPU_PACKAGE=""
 case "$PLATFORM" in
   linux-x86_64|windows-x86_64)
-    case "$PLATFORM" in
-      linux-*) ARCHIVE_OS="linux-x64"; ARCHIVE_EXT="tgz" ;;
-      *)       ARCHIVE_OS="win-x64";   ARCHIVE_EXT="zip" ;;
-    esac
     if [ "$ONNXRUNTIME_GPU" = "1" ]; then
       CUDA_MAJOR="$(detect_cuda_major)"
       case "$CUDA_MAJOR" in
-        12|13) ARCHIVE="onnxruntime-$ARCHIVE_OS-gpu_cuda$CUDA_MAJOR-$VERSION.$ARCHIVE_EXT" ;;
-        *) echo "ERROR: unsupported ONNXRUNTIME_CUDA=$CUDA_MAJOR (expected 12 or 13)." >&2; exit 1 ;;
+        13) ;;
+        12)
+          if [ "${ONNXRUNTIME_CUDA:-auto}" = "auto" ]; then CUDA_SOURCE="the driver (nvidia-smi) reports CUDA 12"; else CUDA_SOURCE="ONNXRUNTIME_CUDA=12"; fi
+          echo "ERROR: ONNX Runtime $VERSION has no CUDA 12 build to download ($CUDA_SOURCE)." >&2
+          echo "       The CUDA 12 runtime only existed as a GitHub release archive, and Microsoft took the" >&2
+          echo "       microsoft/onnxruntime repository off GitHub; the NuGet GPU packages are CUDA 13 only." >&2
+          echo "       Upgrade to a CUDA 13 capable driver (R580+), or set ONNXRUNTIME_GPU=0 for the CPU runtime." >&2
+          exit 1
+          ;;
+        *)
+          echo "ERROR: unsupported ONNXRUNTIME_CUDA / driver CUDA version '$CUDA_MAJOR' (the GPU runtime needs CUDA 13; ONNXRUNTIME_GPU=0 takes the CPU runtime)." >&2
+          exit 1
+          ;;
       esac
-      GPU_ARCHIVE=1
-      echo ">>> ONNX Runtime GPU archive: $ARCHIVE (CUDA $CUDA_MAJOR; override with ONNXRUNTIME_CUDA=12|13)"
-    else
-      ARCHIVE="onnxruntime-$ARCHIVE_OS-$VERSION.$ARCHIVE_EXT"
+      case "$PLATFORM" in
+        linux-*) GPU_PACKAGE="Microsoft.ML.OnnxRuntime.Gpu.Linux"; GPU_CHECKSUM_KEY="ONNXRUNTIME_NUGET_SHA256_GPU_LINUX" ;;
+        *)       GPU_PACKAGE="Microsoft.ML.OnnxRuntime.Gpu.Windows"; GPU_CHECKSUM_KEY="ONNXRUNTIME_NUGET_SHA256_GPU_WINDOWS" ;;
+      esac
+      echo ">>> ONNX Runtime GPU package: $GPU_PACKAGE $VERSION (CUDA 13)"
     fi
     ;;
-  linux-aarch64) ARCHIVE="onnxruntime-linux-aarch64-$VERSION.tgz" ;;
-  macos-arm64) ARCHIVE="onnxruntime-osx-arm64-$VERSION.tgz" ;;
-  *) echo "No official ONNX Runtime archive for $PLATFORM" >&2; exit 1 ;;
 esac
 
-URL="https://github.com/microsoft/onnxruntime/releases/download/$ONNXRUNTIME_REF/$ARCHIVE"
-DOWNLOAD_DIR="$NATIVE_CACHE/downloads"
-mkdir -p "$DOWNLOAD_DIR"
-ARCHIVE_PATH="$DOWNLOAD_DIR/$ARCHIVE"
-ARCHIVE_SHA256="$(archive_checksum "$ARCHIVE")"
-
-download_cached "$URL" "$ARCHIVE_PATH"
-verify_checksum "$ARCHIVE_PATH" "$ARCHIVE_SHA256"
-
-UNPACK="$NATIVE_CACHE/build/onnxruntime-$PLATFORM-dynamic"
-reset_dir "$UNPACK"
-mkdir -p "$UNPACK/raw"
-case "$ARCHIVE" in
-  *.tgz) tar -xzf "$ARCHIVE_PATH" -C "$UNPACK/raw" ;;
-  *.zip)
-    require_cmd unzip
-    unzip -q "$ARCHIVE_PATH" -d "$UNPACK/raw"
-    ;;
-esac
-
-if [ -d "$UNPACK/raw/include" ] && [ -d "$UNPACK/raw/lib" ]; then
-  package_root="$UNPACK/raw"
-else
-  package_root="$(find "$UNPACK/raw" -mindepth 1 -maxdepth 1 -type d | head -n1)"
-fi
-if [ -z "$package_root" ] || [ ! -d "$package_root/include" ] || [ ! -d "$package_root/lib" ]; then
-  echo "Invalid ONNX Runtime archive layout: expected include/ and lib/ in $ARCHIVE" >&2
-  exit 1
-fi
-cp -Rf "$package_root/." "$UNPACK/"
-rm -rf "$UNPACK/raw"
-
-mkdir -p "$NATIVE_ROOT/$PLATFORM/include/onnxruntime"
-cp -Rf "$UNPACK/include/"* "$NATIVE_ROOT/$PLATFORM/include/onnxruntime/"
+mkdir -p "$NATIVE_CACHE/downloads"
+LIB_DIR="$NATIVE_ROOT/$PLATFORM/lib-dynamic"
+INCLUDE_DIR="$NATIVE_ROOT/$PLATFORM/include/onnxruntime"
+# The CPU package is the only one with headers, so it is fetched for every
+# variant. Headers are replaced as a set: a previous version's extra header
+# must not survive next to the new ones.
+CPU_NUPKG="$(fetch_ort_nuget Microsoft.ML.OnnxRuntime ONNXRUNTIME_NUGET_SHA256_CPU)"
+reset_dir "$INCLUDE_DIR"
+echo ">>> ONNX Runtime $VERSION headers:"
+extract_zip_members "$(native_path "$CPU_NUPKG")" '^build/native/include/[^/]+$' "$(native_path "$INCLUDE_DIR")" 644
 
 if [ "$AARCH64_GPU_WHEEL" = "1" ]; then
   provision_aarch64_gpu_ort
@@ -738,29 +749,42 @@ if [ "$AARCH64_GPU_WHEEL" = "1" ]; then
   exit 0
 fi
 
+if [ -n "$GPU_PACKAGE" ]; then
+  RUNTIME_NUPKG="$(fetch_ort_nuget "$GPU_PACKAGE" "$GPU_CHECKSUM_KEY")"
+else
+  RUNTIME_NUPKG="$CPU_NUPKG"
+fi
 clean_stale_runtime
-# GPU archives add the TensorRT/CUDA providers — the patterns below catch them
-# together with the main runtime.
-copy_matching "$UNPACK" "$NATIVE_ROOT/$PLATFORM/lib-dynamic" \
-  -name 'libonnxruntime*.so*' -o -name 'libonnxruntime*.dylib' \
-  -o -name 'onnxruntime.dll' -o -name 'onnxruntime_providers_*.dll'
+# GPU packages add the TensorRT/CUDA providers — the pattern catches them
+# together with the main runtime. Import libraries (.lib) are not needed: on
+# Windows `ort` loads the DLL and sherpa-onnx links its own static runtime.
+echo ">>> ONNX Runtime $VERSION runtime ($NUGET_RID, ${GPU_PACKAGE:-Microsoft.ML.OnnxRuntime}):"
+extract_zip_members "$(native_path "$RUNTIME_NUPKG")" \
+  "^runtimes/$NUGET_RID/native/(libonnxruntime[^/]*\\.(so|dylib)|onnxruntime(_providers_[^/]*)?\\.dll)\$" \
+  "$(native_path "$LIB_DIR")"
+# NuGet names the runtime without its version; the release staging and the
+# stale-version checks match the versioned file, the links point at it.
 case "$PLATFORM" in
-  linux-*) link_runtime_sonames ;;
+  linux-*)
+    mv -f "$LIB_DIR/libonnxruntime.so" "$LIB_DIR/libonnxruntime.so.$VERSION"
+    link_runtime_sonames
+    ;;
+  macos-*)
+    mv -f "$LIB_DIR/libonnxruntime.dylib" "$LIB_DIR/libonnxruntime.$VERSION.dylib"
+    link_runtime_sonames
+    ;;
 esac
 
-ORT_NOTE="Official prebuilt runtime."
-if [ "$GPU_ARCHIVE" = "1" ]; then
+ORT_NOTE="Official NuGet package Microsoft.ML.OnnxRuntime ($NUGET_RID)."
+if [ -n "$GPU_PACKAGE" ]; then
   case "$PLATFORM" in
     windows-*) sanity_check_gpu_windows ;;
     *) sanity_check_gpu_linux libonnxruntime_providers_shared.so libonnxruntime_providers_cuda.so libonnxruntime_providers_tensorrt.so ;;
   esac
-  ORT_NOTE="GPU variant $ARCHIVE (TensorRT+CUDA providers); ONNXRUNTIME_GPU=0 -> CPU-only, ONNXRUNTIME_CUDA=12|13 pins the CUDA line, --from-source builds native SM cubins."
+  ORT_NOTE="GPU runtime from NuGet $GPU_PACKAGE (CUDA 13, TensorRT+CUDA providers); ONNXRUNTIME_GPU=0 -> CPU-only, --from-source builds native SM cubins."
 fi
 append_manifest_library "$PLATFORM" "onnxruntime" "dynamic" "$ONNXRUNTIME_REF" "$ORT_NOTE"
 
-# CUDA-12 hosts pair with a system TensorRT/cuDNN matching their driver; only
-# the CUDA-13 variant targets self-contained deployments (B300 has no shell
-# access for installing system packages).
-if [ "$GPU_ARCHIVE" = "1" ] && [ "$CUDA_MAJOR" = "13" ]; then
+if [ -n "$GPU_PACKAGE" ]; then
   vendor_nvidia_runtimes
 fi

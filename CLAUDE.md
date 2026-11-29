@@ -1243,7 +1243,10 @@ identical `ggml_*` symbol names. whisper + its ggml are linked into one isolated
 ### INVARIANT: one ONNX Runtime per process on Linux
 
 On Linux the process holds exactly ONE ONNX Runtime: the shared `libonnxruntime.so.1` of
-`ONNXRUNTIME_REF` that `build-onnxruntime.sh` provisions. sherpa-onnx is built against it
+`ONNXRUNTIME_REF` that `build-onnxruntime.sh` provisions. Prebuilt ORT comes ONLY from Microsoft's
+NuGet packages (`Microsoft.ML.OnnxRuntime` for headers + CPU runtimes, `.Gpu.Linux`/`.Gpu.Windows`
+for x64 CUDA 13), since the microsoft/onnxruntime GitHub releases are gone; there is no CUDA 12
+build any more, so a CUDA 12 GPU request is refused. sherpa-onnx is built against it
 (`SHERPA_ONNXRUNTIME_LIB_DIR`, so `onnxruntime` runs before `sherpa-onnx` in `build-all.sh`),
 `sherpa-rs-sys` links `dylib=onnxruntime`, and `ort` (load-dynamic) is pointed at the object the
 loader already mapped (`inference/onnxruntime.rs`), never at another copy found by a directory

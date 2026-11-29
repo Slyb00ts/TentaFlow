@@ -88,24 +88,26 @@ budują go ze źródeł.
 `build-onnxruntime.sh` provisions the runtime loaded by the `ort` crate
 (load-dynamic) plus the `providers_{shared,cuda,tensorrt}` execution providers.
 On `linux-x86_64`, and on Windows when an NVIDIA GPU is present (or
-`build-all.ps1 -Backend cuda`), it downloads the official GPU release; the CUDA
-line is auto-detected from the driver (`ONNXRUNTIME_CUDA=auto|12|13`). CUDA
-13-capable drivers get the `gpu_cuda13` artifact, which is required for SM_103
-(B300, Blackwell Ultra).
+`build-all.ps1 -Backend cuda`), it downloads the official GPU NuGet package
+(`Microsoft.ML.OnnxRuntime.Gpu.Linux` / `.Gpu.Windows`, CUDA 13, required for
+SM_103 / B300); headers and every CPU runtime come from `Microsoft.ML.OnnxRuntime`.
+Microsoft removed the GitHub release archives, and with them the only CUDA 12
+build: a driver reporting CUDA 12 (or `ONNXRUNTIME_CUDA=12`) is refused, use
+`ONNXRUNTIME_GPU=0` for the CPU runtime there.
 
 On Linux sherpa-onnx is built against this same shared runtime (so
 `build-all.sh` provisions ONNX Runtime before sherpa-onnx) and the binary
 links `libonnxruntime.so.1`: one ONNX Runtime per process, no static copy in
 `lib-static/`. `linux-aarch64` with an NVIDIA GPU takes the runtime and the
 CUDA provider from the official PyPI `onnxruntime-gpu` wheel of the same
-version (CUDA 13, no TensorRT EP) and the headers from the CPU tarball.
+version (CUDA 13, no TensorRT EP) and the headers from the CPU NuGet package.
 
 ```bash
 ./scripts/native-libs/build-all.sh --only onnxruntime           # prebuilt (default)
 ./scripts/native-libs/build-onnxruntime.sh linux-x86_64 --from-source  # native SM_103 cubins
 ```
 
-For the `gpu_cuda13` variant the script also vendors the NVIDIA runtime stack
+For the CUDA 13 GPU runtime the script also vendors the NVIDIA runtime stack
 from the official NVIDIA wheels (pypi.nvidia.com, SHA-256 pinned in
 `scripts/versions.env`): TensorRT 10 (nvinfer, nvinfer_plugin, nvonnxparser and
 the builder resource for the target SM + ptx), the full cuDNN 9 split-lib set,
