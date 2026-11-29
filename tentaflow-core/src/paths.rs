@@ -784,7 +784,58 @@ pub const CONTAINER_VLLM_CACHE_PATH: &str = "/data/vllm-cache";
 /// versa. Lives under `cache_dir()` so `TENTAFLOW_CACHE_DIR` redirects it
 /// the same way it redirects bundle templates.
 pub fn vllm_cache_dir() -> PathBuf {
-    cache_dir().join("vllm")
+    vllm_cache_in(&cache_dir())
+}
+
+/// `vllm_cache_dir` under the given Cache directory.
+pub fn vllm_cache_in(cache: &Path) -> PathBuf {
+    cache.join("vllm")
+}
+
+/// **The directory a native launcher keeps its engine's source and build
+/// in** (`<cache>/engines/<launcher>/`): a directory of the node's Cache
+/// setting, handed to the launcher by name. It is named by the launcher, so
+/// every service one launcher starts shares one build. A launcher picks no
+/// directory by itself and writes nothing in the user's home.
+pub fn engine_home(launcher: &str) -> PathBuf {
+    engine_home_in(&cache_dir(), launcher)
+}
+
+/// `engine_home` under the given Cache directory.
+pub fn engine_home_in(cache: &Path, launcher: &str) -> PathBuf {
+    cache.join("engines").join(launcher)
+}
+
+/// **Moves a directory to a place that holds nothing, whole or not at all.**
+/// On one filesystem it is a rename. Across filesystems the copy is made
+/// beside the place and takes it in one step, and the source goes only after
+/// that: a copy that was interrupted leaves the source whole and nothing at
+/// the place, so the next call starts again.
+pub fn move_dir_whole(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // An empty directory at the place is no content; a full one refuses here.
+    match std::fs::remove_dir(dst) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    // What an interrupted copy left beside the place is thrown away.
+    let mut beside = dst.as_os_str().to_owned();
+    beside.push(".moving");
+    let beside = PathBuf::from(beside);
+    if beside.exists() {
+        std::fs::remove_dir_all(&beside)?;
+    }
+    match std::fs::rename(src, dst) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.raw_os_error() == Some(libc_exdev()) => {}
+        Err(e) => return Err(e),
+    }
+    copy_dir_recursive(src, &beside)?;
+    std::fs::rename(&beside, dst)?;
+    std::fs::remove_dir_all(src)
 }
 
 /// Host directory holding the `[[required_asset]]` files of one engine

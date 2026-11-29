@@ -38,7 +38,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     | sh -s -- -y --profile minimal --no-modify-path --default-toolchain "${RUST_TOOLCHAIN}"
 
 COPY tentaflow-containers/llm/native/tentaforge/server /usr/local/bin/tentaforge-server
-ENV TENTAFORGE_HOME=/opt/tentaforge
+ENV TENTAFLOW_ENGINE_HOME=/opt/tentaforge
 RUN chmod 0755 /usr/local/bin/tentaforge-server && tentaforge-server --update \
     && mkdir -p /data/models
 

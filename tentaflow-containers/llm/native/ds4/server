@@ -5,18 +5,29 @@
 #       GGUF przez ds4 download_model.sh, exec ds4-server (OpenAI-compatible).
 #       Spawnowany przez BinaryDeploy z env: PORT, MODEL (target download_model.sh),
 #       DS4_BACKEND, DS4_CTX, DS4_SSD_STREAMING, DS4_SSD_CACHE_EXPERTS, DS4_MTP,
-#       DS4_MTP_DRAFT, DS4_POWER, DS4_THREADS, HF_TOKEN, HF_HOME.
+#       DS4_MTP_DRAFT, DS4_POWER, DS4_THREADS, HF_TOKEN, and the two
+#       directories the launcher works in. Both are directories of the node's
+#       settings and TentaFlow names them; the launcher picks none by itself
+#       and writes nothing in the user's home: TENTAFLOW_ENGINE_HOME, the
+#       engine's source and build (a directory of the Cache setting), and
+#       HF_HOME, the node's models root (the Models setting), where the
+#       engine's GGUF files lie under ds4/.
 # =============================================================================
 
 set -eo pipefail
 
 log() { echo "[ds4] $*"; }
 
-# Persistent build/model cache (NIE w drzewie kontenerów — to się czyści przy
-# re-ekstrakcji). XDG cache albo HOME.
-DS4_HOME="${DS4_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/tentaflow/ds4}"
+die() { log "FATAL: $*"; exit 1; }
+
+# The directories TentaFlow names, never ones the launcher picks.
+[[ -n "${TENTAFLOW_ENGINE_HOME:-}" ]] \
+  || die "TENTAFLOW_ENGINE_HOME is not set: TentaFlow names the directory of the engine's build"
+[[ -n "${HF_HOME:-}" ]] \
+  || die "HF_HOME is not set: TentaFlow names the node's models root"
+DS4_HOME="$TENTAFLOW_ENGINE_HOME"
 SRC_DIR="$DS4_HOME/src"
-GGUF_DIR="${DS4_GGUF_DIR:-$DS4_HOME/gguf}"
+GGUF_DIR="$HF_HOME/ds4"
 DS4_REF="${DS4_REF:-main}"
 mkdir -p "$DS4_HOME" "$GGUF_DIR"
 

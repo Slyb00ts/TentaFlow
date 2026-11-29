@@ -18,7 +18,7 @@ use tokio::process::{Child, Command};
 
 use super::{
     build_endpoint_url, build_new_service, category_tag, host_os_supported, models_from_manifest,
-    resolve_display_name, smart_health_probe, standard_engine_env, DeployError, DeployResult,
+    resolve_display_name, smart_health_probe, DeployError, DeployResult,
     DeployStrategy, LogSink, PreparedDeploy, RuntimeHandle, SmartProbeConfig, SmartProbeOutcome,
 };
 use crate::services::manifest::{NativeRuntime, ServiceManifest};
@@ -210,8 +210,32 @@ impl DeployStrategy for BinaryDeploy {
         // engine cache env + PORT + MODEL/SERVED_MODEL_NAME + HF token + engine
         // tuning passthrough + GPU visibility. The launch script maps these to
         // the engine binary's CLI flags.
+        // The launcher's directory names its engine's own: every service one
+        // launcher starts shares one source and build.
+        let launcher = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| DeployError::Manifest(format!("no launcher in {}", root.display())))?
+            .to_string();
+        // What an earlier version's launcher kept in the user's home moves
+        // into the settings' directories before the launcher looks for it.
+        if let Some(users_cache) = super::the_users_cache() {
+            let (named, models) = (launcher.clone(), crate::paths::models_root());
+            let home = crate::paths::engine_home(&launcher);
+            let moved = tokio::task::spawn_blocking(move || {
+                super::move_in_from_the_users_cache(&users_cache, &named, &models, &home)
+            })
+            .await
+            .map_err(|e| DeployError::Spawn(format!("move the engine's directory: {e}")))?
+            .map_err(|e| DeployError::Spawn(format!("move the engine's directory: {e}")))?;
+            for (from, to) in moved {
+                if let Some(sink) = &self.log_sink {
+                    sink.info(&format!("moved {} to {}", from.display(), to.display()));
+                }
+            }
+        }
         let mut env = param_app.env;
-        for (k, v) in standard_engine_env() {
+        for (k, v) in super::native_engine_env(&launcher) {
             env.entry(k).or_insert(v);
         }
         env.insert("PORT".to_string(), port.to_string());

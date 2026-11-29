@@ -889,8 +889,18 @@ impl BuiltEngine {
         Self { home }
     }
 
-    /// Runs the launcher with `env` added; what it printed and the tools it called.
+    /// Runs the launcher as TentaFlow starts it, with `env` added; what it
+    /// printed and the tools it called.
     fn start(&self, env: &[(&str, &std::path::Path)]) -> (String, String) {
+        self.start_without(&[], env)
+    }
+
+    /// The same start with the named variables of TentaFlow's left out.
+    fn start_without(
+        &self,
+        left_out: &[&str],
+        env: &[(&str, &std::path::Path)],
+    ) -> (String, String) {
         let launcher = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../tentaflow-containers/llm/native/tentaforge/server");
         let path = format!(
@@ -908,11 +918,16 @@ impl BuiltEngine {
             .env_remove("HUGGINGFACE_HUB_CACHE")
             .env_remove("XDG_CACHE_HOME")
             .env("PATH", path)
-            .env("TENTAFORGE_HOME", self.home.path().join("engine"))
+            .env("HOME", self.home.path().join("user"))
+            .env(super::ENGINE_HOME_ENV, self.home.path().join("engine"))
+            .env("HF_HOME", self.home.path().join("models"))
             .env("PORT", "1")
             .env("MODEL", "a-model");
         for (name, value) in env {
             command.env(name, value);
+        }
+        for name in left_out {
+            command.env_remove(name);
         }
         let output = command.output().unwrap();
         let called = self.home.path().join("called");
@@ -971,8 +986,7 @@ fn the_launcher_fetches_and_builds_at_a_deploy_alone() {
 /// **The engine's models lie under the node's shared models root**, the one
 /// TentaFlow names for every engine (`HF_HOME`: the host's path natively, the
 /// mounted path in a container), and the hub's cache variables reach the
-/// engine as TentaFlow set them. Started by hand without it, the engine keeps
-/// its own cache.
+/// engine as TentaFlow set them.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_launcher_keeps_the_engines_models_under_the_shared_root() {
@@ -988,10 +1002,48 @@ fn the_launcher_keeps_the_engines_models_under_the_shared_root() {
     assert!(served.contains(&format!("CACHE {}\n", shared.display())), "{served}");
     assert!(served.contains(&format!("HUB {0} {0} {0}\n", shared.display())), "{served}");
     assert!(shared.is_dir(), "the launcher makes a models root that is not there yet");
+}
 
-    let (served, _) = engine.start(&[]);
-    assert!(served.contains("CACHE none\n"), "{served}");
-    assert!(served.contains("HUB none none none\n"), "{served}");
+/// **The launcher picks no directory by itself.** Its engine's build and its
+/// models lie in the two directories TentaFlow names, both directories of the
+/// node's settings; started without either it refuses and serves nothing,
+/// and it never writes in the user's home.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_launcher_writes_in_the_named_directories_alone() {
+    let engine = BuiltEngine::new();
+    let user = engine.home.path().join("user");
+    std::fs::create_dir_all(&user).unwrap();
+
+    let (served, _) = engine.start_without(&[super::ENGINE_HOME_ENV], &[]);
+    assert!(served.contains("TENTAFLOW_ENGINE_HOME is not set"), "{served}");
+    assert!(!served.contains("SERVED "), "{served}");
+
+    let (served, _) = engine.start_without(&["HF_HOME"], &[]);
+    assert!(served.contains("HF_HOME is not set"), "{served}");
+    assert!(!served.contains("SERVED "), "{served}");
+
+    let (served, _) = engine.start(&[(super::DEPLOY_ENV, std::path::Path::new("1"))]);
+    assert!(served.contains(&format!("CACHE {}\n", engine.home.path().join("models").display())));
+    assert_eq!(std::fs::read_dir(&user).unwrap().count(), 0, "the user's home is written");
+
+    // The other launcher that builds its engine keeps the same two names.
+    let ds4 = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tentaflow-containers/llm/native/ds4/server");
+    for left_out in [super::ENGINE_HOME_ENV, "HF_HOME"] {
+        let output = std::process::Command::new(&ds4)
+            .env("HOME", &user)
+            .env(super::ENGINE_HOME_ENV, engine.home.path().join("ds4"))
+            .env("HF_HOME", engine.home.path().join("models"))
+            .env_remove("XDG_CACHE_HOME")
+            .env_remove(left_out)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(said.contains(&format!("{left_out} is not set")), "{said}");
+        assert!(!output.status.success());
+    }
+    assert_eq!(std::fs::read_dir(&user).unwrap().count(), 0, "the user's home is written");
 }
 
 fn capital_question(model: &str) -> crate::api::openai::types::RerankRequest {

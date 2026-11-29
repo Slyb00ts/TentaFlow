@@ -14,9 +14,14 @@
 #          preset's voice),
 #          TENTAFORGE_BACKEND, TENTAFORGE_DEVICES, TENTAFORGE_VRAM,
 #          TENTAFORGE_RAM, TENTAFORGE_BIND (the address to listen on, loopback
-#          unless the image says otherwise), HF_TOKEN, and the node's shared
-#          models root, HF_HOME: TentaFlow names it for every engine, by the
-#          host's path natively and by the path it is mounted at in a container.
+#          unless the image says otherwise), HF_TOKEN, and the two directories
+#          the launcher works in. Both are directories of the node's settings
+#          and TentaFlow names them; the launcher picks none by itself and
+#          writes nothing in the user's home:
+#          TENTAFLOW_ENGINE_HOME, the engine's source and build (a directory
+#          of the Cache setting natively, the image's own in a container);
+#          HF_HOME, the node's shared models root (the Models setting: the
+#          host's path natively, the path it is mounted at in a container).
 #          The engine fetches every model, drafter and voice it serves by
 #          itself. Every file of a Hugging Face repository lies in the hub's
 #          own cache layout at that root, the one place every engine of the
@@ -36,10 +41,13 @@ set -eo pipefail
 log() { echo "[tentaforge] $*"; }
 die() { log "FATAL: $*"; exit 1; }
 
-# The build lives outside the containers tree, which is wiped on re-extraction.
-TENTAFORGE_HOME="${TENTAFORGE_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/tentaflow/tentaforge}"
-SRC_DIR="$TENTAFORGE_HOME/src"
-BUILT_MARK="$TENTAFORGE_HOME/built-commit"
+# The engine's source and build: the directory TentaFlow names, never one the
+# launcher picks.
+[[ -n "${TENTAFLOW_ENGINE_HOME:-}" ]] \
+  || die "TENTAFLOW_ENGINE_HOME is not set: TentaFlow names the directory of the engine's build"
+ENGINE_HOME="$TENTAFLOW_ENGINE_HOME"
+SRC_DIR="$ENGINE_HOME/src"
+BUILT_MARK="$ENGINE_HOME/built-commit"
 TENTAFORGE_REPO="${TENTAFORGE_REPO:-https://github.com/Slyb00ts/TentaForge}"
 TENTAFORGE_REF="${TENTAFORGE_REF:-main}"
 SERVER_BIN="$SRC_DIR/runtime/target/release/tenta"
@@ -74,7 +82,7 @@ update() {
   fi
 }
 
-mkdir -p "$TENTAFORGE_HOME"
+mkdir -p "$ENGINE_HOME"
 if [[ "${1:-}" == "--update" ]]; then
   update
   exit 0
@@ -82,6 +90,10 @@ fi
 
 : "${PORT:?PORT is not set}"
 : "${MODEL:?MODEL is not set}"
+# The models root: without it the engine would keep its models in a cache of
+# its own under the user's home.
+[[ -n "${HF_HOME:-}" ]] \
+  || die "HF_HOME is not set: TentaFlow names the node's models root"
 SERVED_MODEL_NAME="${SERVED_MODEL_NAME:-$MODEL}"
 
 # Only a deploy updates the engine. A container keeps its environment across
@@ -97,8 +109,8 @@ if deploy_updates || [[ ! -x "$SERVER_BIN" ]]; then
   # source and build. The lock is the system's own on a file, so a launcher
   # that dies holds nothing.
   case "$(uname -s)" in
-    Linux)  flock "$TENTAFORGE_HOME/update.lock" "$0" --update ;;
-    Darwin) lockf -k "$TENTAFORGE_HOME/update.lock" "$0" --update ;;
+    Linux)  flock "$ENGINE_HOME/update.lock" "$0" --update ;;
+    Darwin) lockf -k "$ENGINE_HOME/update.lock" "$0" --update ;;
     *)      die "the launcher runs on Linux and macOS" ;;
   esac
   if [[ -n "${TENTAFORGE_DEPLOY_DONE:-}" ]]; then
@@ -108,35 +120,33 @@ fi
 log "engine: $("$SERVER_BIN" --version) ($(cat "$BUILT_MARK"))"
 
 # --- Models and the engine's user ----------------------------------------------
-MODELS_ROOT="${HF_HOME:-}"
+MODELS_ROOT="$HF_HOME"
 RUN_AS=()
-if [[ -n "$MODELS_ROOT" ]]; then
-  mkdir -p "$MODELS_ROOT"
-  if [[ "$(uname -s)" == "Linux" && "$(id -u)" == "0" ]]; then
-    ENGINE_UID="$(stat -c %u "$MODELS_ROOT")"
-    if [[ "$ENGINE_UID" != "0" ]]; then
-      ENGINE_GID="$(stat -c %g "$MODELS_ROOT")"
-      # The card's device nodes keep the groups they have on the host.
-      CARD_GROUPS="$ENGINE_GID"
-      for node in /dev/kfd /dev/dri/* /dev/nvidia*; do
-        if [[ -c "$node" ]]; then
-          CARD_GROUPS+=",$(stat -c %g "$node")"
-        fi
-      done
-      # What a container that ran as root left there is the owner's as well.
-      if [[ -e "$MODELS_ROOT/tentaforge" \
-        && "$(stat -c %u "$MODELS_ROOT/tentaforge")" != "$ENGINE_UID" ]]; then
-        chown -R "$ENGINE_UID:$ENGINE_GID" "$MODELS_ROOT/tentaforge"
+mkdir -p "$MODELS_ROOT"
+if [[ "$(uname -s)" == "Linux" && "$(id -u)" == "0" ]]; then
+  ENGINE_UID="$(stat -c %u "$MODELS_ROOT")"
+  if [[ "$ENGINE_UID" != "0" ]]; then
+    ENGINE_GID="$(stat -c %g "$MODELS_ROOT")"
+    # The card's device nodes keep the groups they have on the host.
+    CARD_GROUPS="$ENGINE_GID"
+    for node in /dev/kfd /dev/dri/* /dev/nvidia*; do
+      if [[ -c "$node" ]]; then
+        CARD_GROUPS+=",$(stat -c %g "$node")"
       fi
-      RUN_AS=(setpriv --reuid "$ENGINE_UID" --regid "$ENGINE_GID" --groups "$CARD_GROUPS"
-        --no-new-privs --)
-      log "the engine runs as the models root's owner ($ENGINE_UID:$ENGINE_GID)"
+    done
+    # What a container that ran as root left there is the owner's as well.
+    if [[ -e "$MODELS_ROOT/tentaforge" \
+      && "$(stat -c %u "$MODELS_ROOT/tentaforge")" != "$ENGINE_UID" ]]; then
+      chown -R "$ENGINE_UID:$ENGINE_GID" "$MODELS_ROOT/tentaforge"
     fi
+    RUN_AS=(setpriv --reuid "$ENGINE_UID" --regid "$ENGINE_GID" --groups "$CARD_GROUPS"
+      --no-new-privs --)
+    log "the engine runs as the models root's owner ($ENGINE_UID:$ENGINE_GID)"
   fi
-  # The engine's caches follow the system's cache directory.
-  export XDG_CACHE_HOME="$MODELS_ROOT"
-  log "models: $MODELS_ROOT/tentaforge"
 fi
+# The engine's caches follow the system's cache directory.
+export XDG_CACHE_HOME="$MODELS_ROOT"
+log "models: $MODELS_ROOT/tentaforge"
 
 # --- Words ---------------------------------------------------------------------
 ARGS=(--model "$SERVED_MODEL_NAME=$MODEL")

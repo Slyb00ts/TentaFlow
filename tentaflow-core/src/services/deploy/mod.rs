@@ -18,7 +18,7 @@ pub mod python_bundle;
 pub mod required_assets;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -1907,6 +1907,7 @@ pub(crate) fn apply_engine_env(user_config: &serde_json::Value, env: &mut HashMa
         "SERVED_MODEL_NAME",
         "HF_TOKEN",
         "HF_HOME",
+        ENGINE_HOME_ENV,
         "GPU_MEMORY_UTILIZATION",
         "VLLM_ARGS",
     ];
@@ -3060,6 +3061,80 @@ pub(crate) fn host_os_supported(platforms: &[crate::services::manifest::TargetOs
     platforms.iter().any(|p| *p == host)
 }
 
+/// The name a native launcher reads the directory of its engine's source and
+/// build from.
+pub(crate) const ENGINE_HOME_ENV: &str = "TENTAFLOW_ENGINE_HOME";
+
+/// **The directories of a native engine's launcher**, each a directory of
+/// the node's settings: the models root (Models) for every model it fetches
+/// and `paths::engine_home` (Cache) for its own source and build. A launcher
+/// that is handed both picks none by itself.
+pub(crate) fn native_engine_env(launcher: &str) -> HashMap<String, String> {
+    native_engine_env_in(&crate::paths::cache_dir(), launcher)
+}
+
+/// `native_engine_env` over the given Cache directory.
+fn native_engine_env_in(cache: &Path, launcher: &str) -> HashMap<String, String> {
+    let named = |path: PathBuf| path.to_string_lossy().into_owned();
+    let mut env = standard_engine_env();
+    env.insert(
+        ENGINE_HOME_ENV.to_string(),
+        named(crate::paths::engine_home_in(cache, launcher)),
+    );
+    // On the host the compile cache is the host's directory, not the path a
+    // container has it mounted at.
+    env.insert(
+        "VLLM_CACHE_ROOT".to_string(),
+        named(crate::paths::vllm_cache_in(cache)),
+    );
+    env
+}
+
+/// The cache directory the launchers of earlier versions picked by
+/// themselves, read as they read it.
+pub(crate) fn the_users_cache() -> Option<PathBuf> {
+    std::env::var_os("XDG_CACHE_HOME")
+        .filter(|named| !named.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".cache")))
+}
+
+/// **What an earlier version's launcher kept in the user's cache directory
+/// moves into the settings' directories, once**: its GGUF files to
+/// `<models>/<launcher>` and then the engine's source and build to
+/// `engine_home`. Nothing is fetched or built again for the move, and nothing
+/// of an engine stays in the user's home. Each directory moves whole or not at
+/// all (`paths::move_dir_whole`), one move at a time in the process, so the
+/// services one launcher starts together find one finished move. A place that
+/// already holds something is left as it is, with the old directory beside
+/// it; the engine's directory waits until its models have gone, so they are
+/// never carried into the Cache. Answers what it moved.
+pub(crate) fn move_in_from_the_users_cache(
+    users_cache: &Path,
+    launcher: &str,
+    models: &Path,
+    engine_home: &Path,
+) -> std::io::Result<Vec<(PathBuf, PathBuf)>> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let old = users_cache.join("tentaflow").join(launcher);
+    let free = |place: &Path| match std::fs::read_dir(place) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(_) => !place.exists(),
+    };
+    let mut moved = Vec::new();
+    let gguf = old.join("gguf");
+    if gguf.is_dir() && free(&models.join(launcher)) {
+        crate::paths::move_dir_whole(&gguf, &models.join(launcher))?;
+        moved.push((gguf.clone(), models.join(launcher)));
+    }
+    if old.is_dir() && !gguf.exists() && free(engine_home) {
+        crate::paths::move_dir_whole(&old, engine_home)?;
+        moved.push((old, engine_home.to_path_buf()));
+    }
+    Ok(moved)
+}
+
 /// The cache environment of an engine started on the host: every model it
 /// downloads lands in the node's models root, in the hub's own cache layout.
 pub(crate) fn standard_engine_env() -> HashMap<String, String> {
@@ -3197,6 +3272,152 @@ mod engine_env_tests {
         "HUGGINGFACE_HUB_CACHE",
         "TRANSFORMERS_CACHE",
     ];
+
+    /// **A native launcher is handed both of its directories, and both are
+    /// directories of the node's settings**: the models under Models, the
+    /// engine's own source and build under Cache. Moved in the settings, they
+    /// move; nothing of an engine lies in the user's home.
+    #[test]
+    fn a_native_launchers_directories_are_the_settings_own() {
+        use crate::paths::{set_category_override, StorageCategory};
+        let _one_at_a_time = crate::paths::lock_category_overrides();
+        let disk = tempfile::tempdir().unwrap();
+        let was = crate::paths::category_override(StorageCategory::Models);
+        set_category_override(
+            StorageCategory::Models,
+            Some(disk.path().join("Models").display().to_string()),
+        );
+        let env = native_engine_env_in(&disk.path().join("Cache"), "tentaforge");
+        set_category_override(
+            StorageCategory::Models,
+            was.map(|path| path.display().to_string()),
+        );
+
+        assert_eq!(
+            Path::new(&env[ENGINE_HOME_ENV]),
+            disk.path().join("Cache/engines/tentaforge")
+        );
+        for name in CACHES {
+            assert_eq!(Path::new(&env[name]), disk.path().join("Models"));
+        }
+        for (name, value) in &env {
+            let path = Path::new(value);
+            if path.is_absolute() {
+                assert!(path.starts_with(disk.path()), "{name}={value} leaves the settings");
+            }
+        }
+        // The node's own Cache directory is the one handed over.
+        let node = native_engine_env("tentaforge");
+        assert!(Path::new(&node[ENGINE_HOME_ENV]).ends_with("engines/tentaforge"));
+    }
+
+    /// **What an earlier launcher kept in the user's cache directory moves
+    /// into the settings' directories, once.** The build and the models are
+    /// not made again, nothing stays in the user's home, and a place that
+    /// already holds something keeps it.
+    #[test]
+    fn what_lay_in_the_users_cache_moves_into_the_settings_directories() {
+        let disk = tempfile::tempdir().unwrap();
+        let users_cache = disk.path().join("home/.cache");
+        let models = disk.path().join("Models");
+        let engines = disk.path().join("Cache/engines");
+        let file = |path: PathBuf, bytes: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let old = users_cache.join("tentaflow");
+        file(old.join("tentaforge/built-commit"), "c0");
+        file(old.join("tentaforge/src/runtime/target/release/tenta"), "engine");
+        file(old.join("ds4/src/ds4-server"), "server");
+        file(old.join("ds4/gguf/model.gguf"), "weights");
+        std::fs::create_dir_all(engines.join("ds4")).unwrap();
+
+        let move_in = |launcher: &str| {
+            let home = engines.join(launcher);
+            move_in_from_the_users_cache(&users_cache, launcher, &models, &home).unwrap()
+        };
+        assert_eq!(move_in("tentaforge").len(), 1);
+        assert_eq!(move_in("ds4").len(), 2);
+        let read = |path: PathBuf| std::fs::read_to_string(path).unwrap();
+        assert_eq!(read(engines.join("tentaforge/src/runtime/target/release/tenta")), "engine");
+        assert_eq!(read(engines.join("tentaforge/built-commit")), "c0");
+        assert_eq!(read(engines.join("ds4/src/ds4-server")), "server");
+        assert_eq!(read(models.join("ds4/model.gguf")), "weights");
+        assert!(!engines.join("ds4/gguf").exists());
+        assert!(!old.join("tentaforge").exists() && !old.join("ds4").exists());
+        assert!(move_in("tentaforge").is_empty() && move_in("ds4").is_empty());
+        assert!(move_in("sherpa-onnx").is_empty());
+
+        // A place that already holds something keeps it, and the old stays.
+        file(old.join("ds4/gguf/model.gguf"), "older");
+        file(old.join("ds4/src/ds4-server"), "older");
+        assert!(move_in("ds4").is_empty());
+        assert_eq!(read(models.join("ds4/model.gguf")), "weights");
+        assert_eq!(read(old.join("ds4/gguf/model.gguf")), "older");
+
+        // Models that could not go are never carried into the Cache with the
+        // engine's directory, though that place is free.
+        std::fs::remove_dir_all(engines.join("ds4")).unwrap();
+        assert!(move_in("ds4").is_empty());
+        assert!(!engines.join("ds4").exists());
+        assert_eq!(read(old.join("ds4/gguf/model.gguf")), "older");
+
+        // A copy that was interrupted beside a place is thrown away, and a
+        // place that holds something refuses the move.
+        file(disk.path().join("to.moving/half"), "half");
+        file(disk.path().join("from/whole"), "whole");
+        let (from, to) = (disk.path().join("from"), disk.path().join("to"));
+        crate::paths::move_dir_whole(&from, &to).unwrap();
+        assert_eq!(read(to.join("whole")), "whole");
+        assert!(!from.exists() && !disk.path().join("to.moving").exists());
+        file(from.join("other"), "other");
+        assert!(crate::paths::move_dir_whole(&from, &to).is_err());
+        assert_eq!(read(from.join("other")), "other");
+        assert_eq!(read(to.join("whole")), "whole");
+    }
+
+    /// **Across filesystems a directory moves whole**: copied beside its
+    /// place, put there in one step, and only then gone from where it lay. A
+    /// link stays a link. Run where the machine has a second filesystem.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_directory_moves_whole_across_filesystems() {
+        use std::os::unix::fs::MetadataExt;
+        let here = tempfile::tempdir().unwrap();
+        let device = |path: &Path| std::fs::metadata(path).unwrap().dev();
+        let elsewhere = [Path::new("/dev/shm"), Path::new(env!("CARGO_MANIFEST_DIR"))]
+            .into_iter()
+            .filter(|other| other.is_dir() && device(other) != device(here.path()))
+            .find_map(|other| tempfile::tempdir_in(other).ok());
+        let Some(elsewhere) = elsewhere else {
+            println!("one filesystem here: the copy road is not run");
+            return;
+        };
+        let (from, to) = (here.path().join("engine"), elsewhere.path().join("engines/engine"));
+        std::fs::create_dir_all(from.join("src")).unwrap();
+        std::fs::write(from.join("src/server"), "server").unwrap();
+        std::os::unix::fs::symlink("/nowhere/model.gguf", from.join("src/model.gguf")).unwrap();
+        std::fs::create_dir_all(elsewhere.path().join("engines/engine.moving/half")).unwrap();
+
+        crate::paths::move_dir_whole(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("src/server")).unwrap(), "server");
+        assert_eq!(
+            std::fs::read_link(to.join("src/model.gguf")).unwrap(),
+            Path::new("/nowhere/model.gguf")
+        );
+        assert!(!to.join("half").exists() && !from.exists());
+        assert!(!elsewhere.path().join("engines/engine.moving").exists());
+    }
+
+    /// A deploy's own environment words never move the engine's directory.
+    #[test]
+    fn a_deploys_words_never_move_the_engines_directory() {
+        let mut env = HashMap::from([(ENGINE_HOME_ENV.to_string(), "kept".to_string())]);
+        let moved = serde_json::json!({"engine_env": {ENGINE_HOME_ENV: "/elsewhere", "A": "b"}});
+        apply_engine_env(&moved, &mut env);
+        assert_eq!(env[ENGINE_HOME_ENV], "kept");
+        assert_eq!(env["A"], "b");
+    }
 
     /// **Every engine keeps its models in one place, on both roads.** On the
     /// host the hub's cache is the node's models root; in a container it is
