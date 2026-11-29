@@ -9,7 +9,8 @@
 //              does not hold yet).
 //              TENTAFORGE_LIVE_CONFIG may hold a JSON object of deploy
 //              settings for the machine the tests run on, as the wizard
-//              would send them: `{"devices":"2"}` for a native tile,
+//              would send them: `{"parameters":{"devices":"2"}}` for a native
+//              tile (the engine's `--devices 2`),
 //              `{"gpu_select_mode":"specific","gpu_ids":[2]}` for a container.
 // =============================================================================
 
