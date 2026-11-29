@@ -445,6 +445,77 @@ async fn llama_cpp_in_a_container_serves_the_gguf_of_the_hub_cache() {
     );
 }
 
+/// **An Ollama tile has its model when it is ready, and keeps it.** Ollama's
+/// models come from Ollama's registry, so they lie in Ollama's store under
+/// the node's models root, the models root's owner's, and a second container
+/// on the same root pulls nothing.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker and the network"]
+async fn an_ollama_tile_pulls_its_model_into_the_models_root_once() {
+    use std::os::unix::fs::MetadataExt;
+    let models = tempfile::tempdir().unwrap();
+    let store = models.path().join("ollama");
+    let mut answers = Vec::new();
+    let mut pulled = Vec::new();
+    for _ in 0..2 {
+        let tile = LiveTile::deploy_by(
+            DeployMethod::Docker,
+            "ollama",
+            "qwen3-5-0-8b",
+            Some(models.path()),
+            serde_json::json!({}),
+        )
+        .await;
+        // Ollama's own API, asked at the tile's address for the model by
+        // the name Ollama's registry gives it (the preset's `repo`).
+        let asked = reqwest::Client::new()
+            .post(format!("{}/api/chat", tile.client.url()))
+            .json(&serde_json::json!({
+                "model": "qwen3.5:0.8b",
+                "messages": [{
+                    "role": "user",
+                    "content": "Answer with one word: the capital of France."
+                }],
+                "stream": false,
+                "options": { "temperature": 0.0 },
+            }))
+            .send()
+            .await;
+        let answer = match asked {
+            Ok(response) => response.text().await,
+            Err(refused) => Err(refused),
+        };
+        tile.stop().await;
+        answers.push(answer.expect("Ollama answers"));
+        // A pull writes the model's manifest again, whatever it finds of the
+        // blobs, so the store's files and their times tell a second pull.
+        let mut written = Vec::new();
+        let mut open = vec![store.clone()];
+        while let Some(directory) = open.pop() {
+            let entries = std::fs::read_dir(&directory);
+            for entry in entries.expect("Ollama's store is under the models root").flatten() {
+                let about = entry.metadata().unwrap();
+                if about.is_dir() {
+                    open.push(entry.path());
+                } else {
+                    written.push((entry.path(), about.modified().unwrap()));
+                }
+            }
+        }
+        pulled.push(written);
+    }
+    println!("LIVE_OLLAMA {}", answers[0]);
+    assert!(answers.iter().all(|text| text.contains("Paris")), "{answers:?}");
+    assert!(pulled[0].iter().any(|(path, _)| path.starts_with(store.join("manifests"))));
+    pulled.iter_mut().for_each(|written| written.sort());
+    assert_eq!(pulled[0], pulled[1], "the second container pulled nothing");
+    let owner = std::fs::metadata(models.path()).unwrap().uid();
+    for entry in std::fs::read_dir(store.join("blobs")).unwrap().flatten() {
+        assert_eq!(entry.metadata().unwrap().uid(), owner, "{:?}", entry.path());
+    }
+}
+
 /// The Qwen tile on a machine with an RDNA4 card: the deploy, a chat through
 /// the seeded handle, and the stop. The request carries fields the engine
 /// refuses by name, so an answer proves they were dropped.
