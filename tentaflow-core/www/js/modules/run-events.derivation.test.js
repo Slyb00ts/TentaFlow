@@ -30,7 +30,7 @@ assert.notEqual(patched, source, 'the I18n import must have been replaced');
 
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(patched, 'utf8').toString('base64')}`;
 const {
-  normalizeRow, deriveTimeline, plotFrom, runOutcome, rowDetail, finishStatusLabel,
+  normalizeRow, deriveTimeline, plotFrom, runOutcome, rowDetail, rowName, finishStatusLabel,
 } = await import(moduleUrl);
 
 function row(seq, kind, atMs, payload, extra = {}) {
@@ -200,7 +200,7 @@ test('request_finished is described by its status label; an unknown status stays
 
 test('two blocks of one type running side by side keep their own spans and rows', () => {
   const rows = [
-    row(1, 'step_start', 1000, { step: 'agent' }, { nodeId: 'judge' }),
+    row(1, 'step_start', 1000, { step: 'agent' }, { nodeId: 'judge', flowBlock: true, nodeLabel: 'Sędzia' }),
     row(2, 'step_start', 1005, { step: 'agent' }, { nodeId: 'critic' }),
     // The SECOND block finishes first; pairing by type would cross the spans.
     row(3, 'step_end', 1100, { step: 'agent', status: 'ok' }, { nodeId: 'critic' }),
@@ -211,7 +211,7 @@ test('two blocks of one type running side by side keep their own spans and rows'
   const byId = new Map(deriveTimeline(rows).map((r) => [r.id, r]));
   assert.equal(byId.get('run-1#1').duration, 900);
   assert.equal(byId.get('run-1#2').duration, 95);
-  assert.equal(byId.get('run-1#1').name, 'judge', 'a step is named after its block');
+  assert.equal(byId.get('run-1#1').name, 'Sędzia', 'a step is named after its block label');
   assert.equal(byId.get('run-1#1').row, 0);
   assert.equal(byId.get('run-1#2').row, 1, 'an overlapping step takes a row of its own');
   assert.equal(byId.get('run-1#5').row, 0, 'a later step reuses the freed row');
@@ -231,4 +231,22 @@ test('rows after a turn ends belong to no turn and to a stretch of their own', (
   assert.deepEqual(rows.map((r) => r.turn), [null, 1, 1, 1, 1, null, null]);
   assert.deepEqual(rows.map((r) => r.segment), [0, 1, 1, 1, 1, 2, 2]);
   assert.equal(rows[4].durationMs, 490, 'the turn_end row still states the turn span');
+});
+
+test('a step of an agent\'s inner flow is named by its type under that agent, never by its node id', () => {
+  const rows = [
+    row(1, 'step_start', 1000, { step: 'reranker' }, { nodeId: 'rerank', flowBlock: true }),
+    row(2, 'step_end', 1100, { step: 'reranker', status: 'ok' }, { nodeId: 'rerank', flowBlock: true }),
+    row(3, 'step_start', 1100, { step: 'agent' }, { nodeId: 'researcher', flowBlock: true, nodeLabel: 'Badacz' }),
+    row(4, 'step_start', 1110, { step: 'llm' }, { nodeId: 'm1' }),
+    row(5, 'step_end', 1500, { step: 'llm', status: 'ok' }, { nodeId: 'm1' }),
+    row(6, 'step_end', 1600, { step: 'agent', status: 'ok' }, { nodeId: 'researcher', flowBlock: true, nodeLabel: 'Badacz' }),
+    row(7, 'step_start', 1600, { step: 'llm' }, { nodeId: 'm1' }),
+  ];
+  deriveTimeline(rows);
+  assert.equal(rowName(rows[0]), 'reranker');
+  assert.equal(rowName(rows[2]), 'Badacz');
+  assert.equal(rowName(rows[4]), 'Badacz › llm');
+  assert.equal(rowDetail(rows[5]), 'agent · ok', 'a labelled block still says what kind of block it is');
+  assert.equal(rowName(rows[6]), 'llm', 'after the agent block closed nothing is attributed to it');
 });

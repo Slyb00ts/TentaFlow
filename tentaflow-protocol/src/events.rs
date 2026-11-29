@@ -155,6 +155,15 @@ pub struct EventRowWire {
     /// Name of the user an API key is bound to.
     #[serde(default)]
     pub actor_user_name: Option<String>,
+    /// A step row whose block belongs to the run's own flow. A step of a
+    /// nested flow (an agent's loop) is `false`: its node id repeats in every
+    /// agent and names nothing by itself.
+    #[serde(default)]
+    pub flow_block: bool,
+    /// The name the flow gives that block: its label, or the display name of
+    /// the agent it runs. `None` when the block has neither.
+    #[serde(default)]
+    pub node_label: Option<String>,
 }
 
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
@@ -261,6 +270,8 @@ mod tests {
             session_label: Some("Projekt Alfa · Pytania o regulamin".into()),
             flow_name: Some("RAG query".into()),
             actor_user_name: Some("Anna Kowalska".into()),
+            flow_block: true,
+            node_label: Some("Badacz (agent)".into()),
         }
     }
 

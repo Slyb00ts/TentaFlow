@@ -1,0 +1,37 @@
+# =============================================================================
+# Plik: reranker/_services/polish-rerank.toml
+# Opis: Polski reranker cross-encoder (sdadas/polish-reranker-roberta-v3, 443M,
+#       kontekst 8192 tokenow) jako python-bundle z serwerem /v1/rerank.
+#       Model ocenia kazda pare (pytanie, fragment) osobno, wiec liczba
+#       fragmentow nie ma limitu, a czas rosnie liniowo. Zwraca SUROWA ocene
+#       (logit, mniej wiecej od -10 do 14), nie prawdopodobienstwo: uczony
+#       funkcja RankNet ustala kolejnosc, a poziom oceny zalezy od zbioru
+#       dokumentow. Licencja Gemma.
+# =============================================================================
+
+[engine]
+id = "polish-rerank"
+provider = "tentaflow"
+category = "reranker"
+name = "Polish Reranker RoBERTa"
+description_pl = "Polski reranker cross-encoder (RoBERTa, 443M). Szybki i trafny na polskich tekstach, takze urzedowych i prawnych; kontekst do 8192 tokenow. Zwraca surowa ocene, nie wartosc 0-1."
+description_en = "Polish cross-encoder reranker (RoBERTa, 443M). Fast and accurate on Polish text, including legal and administrative documents; up to 8192 tokens. Returns a raw score, not a 0-1 value."
+homepage = "https://huggingface.co/sdadas/polish-reranker-roberta-v3"
+license = "gemma"
+icon = "mlx"
+default_port = 8000
+api = "openai-compatible"
+version = "v3"
+service_surfaces = ["rerank"]
+input_modalities = ["text"]
+
+[deploy.native]
+platforms = ["macos"]
+runtime = "python-bundle"
+bundle_path = "reranker/python/polish-rerank"
+
+[[model_preset]]
+id = "polish-reranker-roberta-v3"
+display_name = "Polish Reranker RoBERTa v3"
+repo = "sdadas/polish-reranker-roberta-v3"
+recommended = true

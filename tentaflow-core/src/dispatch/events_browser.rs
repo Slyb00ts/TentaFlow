@@ -159,6 +159,11 @@ struct Names<'a> {
     actors: std::collections::HashMap<(String, String), Option<String>>,
     sessions: std::collections::HashMap<String, Option<String>>,
     flows: std::collections::HashMap<String, Option<String>>,
+    /// Blocks of the flow each run executed, by run id.
+    run_blocks: std::collections::HashMap<
+        String,
+        std::collections::HashMap<String, crate::flow_engine::block_names::FlowBlockName>,
+    >,
 }
 
 impl<'a> Names<'a> {
@@ -168,6 +173,7 @@ impl<'a> Names<'a> {
             actors: Default::default(),
             sessions: Default::default(),
             flows: Default::default(),
+            run_blocks: Default::default(),
         }
     }
 
@@ -262,6 +268,28 @@ impl<'a> Names<'a> {
         self.flows.insert(flow_id.clone(), name.clone());
         name
     }
+
+    /// Whether a step's block belongs to the run's own flow, and the name the
+    /// flow gives it. The run's flow is read once from the events store.
+    fn block(&mut self, run_id: &str, node_id: Option<&str>) -> (bool, Option<String>) {
+        let Some(node_id) = node_id else {
+            return (false, None);
+        };
+        if !self.run_blocks.contains_key(run_id) {
+            let blocks = events::db::pool()
+                .ok()
+                .and_then(|pool| events::run_flow_id(&pool, run_id).ok().flatten())
+                .map(|flow_id| {
+                    crate::flow_engine::block_names::flow_block_names(&self.ctx.state.db, &flow_id)
+                })
+                .unwrap_or_default();
+            self.run_blocks.insert(run_id.to_string(), blocks);
+        }
+        match self.run_blocks.get(run_id).and_then(|blocks| blocks.get(node_id)) {
+            Some(block) => (true, block.label.clone()),
+            None => (false, None),
+        }
+    }
 }
 
 /// One stored row on the wire. `payload_json` is re-serialised from the decoded
@@ -283,6 +311,15 @@ fn to_wire(event: StoredEvent, names: &mut Names) -> Result<EventRowWire, Protoc
     let session_label = names.session(event.origin.as_str(), event.session_id.as_deref());
     let flow_name = names.flow(&payload);
     let actor_user_name = names.actor("user", event.actor_user_id.as_deref());
+    let (flow_block, node_label) = match payload {
+        crate::events::EventPayload::StepStart { .. }
+        | crate::events::EventPayload::StepEnd { .. }
+        | crate::events::EventPayload::StepIo { .. }
+        | crate::events::EventPayload::Error { .. } => {
+            names.block(&event.run_id, event.node_id.as_deref())
+        }
+        _ => (false, None),
+    };
     Ok(EventRowWire {
         run_id: event.run_id,
         seq: event.seq,
@@ -302,6 +339,8 @@ fn to_wire(event: StoredEvent, names: &mut Names) -> Result<EventRowWire, Protoc
         session_label,
         flow_name,
         actor_user_name,
+        flow_block,
+        node_label,
     })
 }
 

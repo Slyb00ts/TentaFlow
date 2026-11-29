@@ -28,7 +28,7 @@ use anyhow::Result;
 pub use browse::{browse, EventCursor, EventFilter, EventPage};
 pub use store::{
     append, append_in_tx, read_run, read_run_headers, run_actor_user_id,
-    run_org_id, AppendedEvent, AuditEnvelope, BodyOmission, EventKind, EventPayload, ResponseBody,
+    run_flow_id, run_org_id, AppendedEvent, AuditEnvelope, BodyOmission, EventKind, EventPayload, ResponseBody,
     RunEvent, StoredEvent, MAX_READ_LIMIT,
 };
 

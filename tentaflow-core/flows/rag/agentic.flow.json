@@ -39,7 +39,7 @@
         "op": "search",
         "namespace": "passages",
         "metric": "cosine",
-        "top_k": 24,
+        "top_k": 100,
         "lexical": true,
         "output_fields": [
           "text",
@@ -62,7 +62,7 @@
       "config": {
         "mode": "model",
         "model": "rag-reranker",
-        "top_n": 8,
+        "top_n": 7,
         "keep_top": 2
       },
       "position": {
@@ -86,7 +86,7 @@
       "config": {
         "field": "rerank_top_score",
         "operator": "gte",
-        "value": 0.7
+        "value": 6.5
       },
       "position": {
         "x": 2160,

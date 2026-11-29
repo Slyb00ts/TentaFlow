@@ -71,6 +71,12 @@ export function normalizeRow(raw) {
     correlationId: raw.correlationId ?? null,
     sessionId: raw.sessionId ?? null,
     nodeId: raw.nodeId ?? null,
+    // A block of the run's own flow, and the name that flow gives it. A step
+    // of an agent's inner flow has neither; `parentName` (deriveTimeline) then
+    // says which agent it ran inside.
+    flowBlock: raw.flowBlock === true,
+    nodeLabel: raw.nodeLabel ?? null,
+    parentName: null,
     callId: raw.callId ?? null,
     payload,
     payloadJson,
@@ -99,6 +105,30 @@ function truncate(text, max = 160) {
   return s.length > max ? `${s.slice(0, max)}…` : s;
 }
 
+/** A block type in the reader's language; the raw type when it has no name. */
+function blockTypeName(type) {
+  if (!type) return '';
+  const key = `flows.node_names.${type}`;
+  const name = I18n.t(key);
+  return name && name !== key ? name : type;
+}
+
+/** The step type a step row or a failed step's `error` row carries. */
+function stepType(row) {
+  const p = row.payload ?? {};
+  return row.kind === 'error' ? p.stage : p.step;
+}
+
+/**
+ * A step named for a person: the block's own label, else its type, prefixed
+ * with the agent it ran inside. A node id (`m1`, `k1`) is never the name — it
+ * repeats in every agent and says nothing.
+ */
+export function stepName(row) {
+  const own = row.nodeLabel || blockTypeName(stepType(row)) || row.nodeId || '';
+  return row.parentName ? `${row.parentName} › ${own}` : own;
+}
+
 /** The model / tool / step this row is about, for the ledger's name column. */
 export function rowName(row) {
   const p = row.payload ?? {};
@@ -113,8 +143,7 @@ export function rowName(row) {
     case 'step_start':
     case 'step_end':
     case 'error':
-      // The block as the flow names it; its type is in the detail column.
-      return row.nodeId ?? p.step ?? '';
+      return stepName(row);
     default:
       return '';
   }
@@ -187,9 +216,10 @@ export function rowDetail(row) {
       return [status, truncate(p.summary ?? '')].filter(Boolean).join(' · ');
     }
     case 'step_start':
-      return p.step ?? '';
+      return row.nodeLabel ? blockTypeName(p.step) : '';
     case 'step_end':
-      return [p.step, p.status].filter(Boolean).join(' · ');
+      // The type only where the name is the block's own label, not the type.
+      return [row.nodeLabel ? blockTypeName(p.step) : null, p.status].filter(Boolean).join(' · ');
     case 'turn_start':
       return t('detail_turn', { turn: p.turn ?? '?' });
     case 'turn_end':
@@ -239,6 +269,7 @@ export function deriveTimeline(rows) {
   const byRun = new Map();
   for (const row of rows) {
     row.turn = null;
+    row.parentName = null;
     row.bandId = null;
     row.durationMs = null;
     if (!byRun.has(row.runId)) byRun.set(row.runId, []);
@@ -254,6 +285,7 @@ export function deriveTimeline(rows) {
     let request = null;
     const openTools = new Map();
     const openSteps = new Map();
+    const openAgents = [];
     const stepBands = [];
     // The closing rule is decided per run, before the walk: a run that has a
     // request_finished row is closed by it alone.
@@ -268,6 +300,21 @@ export function deriveTimeline(rows) {
       }
       row.turn = turn;
       row.segment = segment;
+
+      // A step that is not a block of the run's flow ran inside the agent
+      // block open at that moment.
+      const isStep = row.kind === 'step_start' || row.kind === 'step_end' || (row.kind === 'error' && row.nodeId);
+      if (isStep && !row.flowBlock && openAgents.length) {
+        row.parentName = openAgents[openAgents.length - 1].name;
+      }
+      if (row.flowBlock && stepType(row) === 'agent') {
+        if (row.kind === 'step_start') {
+          openAgents.push({ nodeId: row.nodeId, name: stepName(row) });
+        } else if (isStep) {
+          const at = openAgents.findLastIndex((a) => a.nodeId === row.nodeId);
+          if (at >= 0) openAgents.splice(at, 1);
+        }
+      }
 
       switch (row.kind) {
         case 'request_started': {
@@ -322,7 +369,7 @@ export function deriveTimeline(rows) {
           break;
         }
         case 'step_start': {
-          const band = newBand(row, 'messages', row.nodeId ?? p.step ?? t('unknown_step'));
+          const band = newBand(row, 'messages', stepName(row) || t('unknown_step'));
           records.push(band);
           stepBands.push(band);
           row.bandId = band.id;

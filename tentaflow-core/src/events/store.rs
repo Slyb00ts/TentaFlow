@@ -843,6 +843,25 @@ pub fn run_org_id(pool: &DbPool, run_id: &str) -> Result<Option<Option<String>>>
     .map_err(|e| anyhow!("events db read: {e}"))
 }
 
+/// The flow a run executed, read from its `request_started` row. `None` when
+/// the run has no such row or the row names no flow.
+pub fn run_flow_id(pool: &DbPool, run_id: &str) -> Result<Option<String>> {
+    let conn = pool.read().map_err(|e| anyhow!("events db read: {e}"))?;
+    let raw = conn
+        .query_row(
+            "SELECT payload_json FROM run_events \
+             WHERE run_id = ?1 AND kind = 'request_started' ORDER BY seq LIMIT 1",
+            rusqlite::params![run_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| anyhow!("events db read: {e}"))?;
+    Ok(raw.and_then(|raw| match from_json::<EventPayload>(&raw).ok()? {
+        EventPayload::RequestStarted { flow_id, .. } => flow_id,
+        _ => None,
+    }))
+}
+
 pub(crate) fn to_json<T: Serialize>(value: &T) -> Result<String> {
     serde_json::to_string(value).map_err(|e| anyhow!("json encode: {e}"))
 }

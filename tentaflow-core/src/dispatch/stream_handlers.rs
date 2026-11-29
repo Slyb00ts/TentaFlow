@@ -1955,53 +1955,12 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// What the chat may say about one block of the search flow: its type, and a
-/// name when the flow or the block's agent gives one.
-struct ChatFlowStep {
-    node_type: String,
-    label: Option<String>,
-}
-
-/// Blocks of the flow a project chat runs, by node id. Blocks of nested flows
-/// (an agent's own loop) are absent, so their steps stay out of the chat.
-fn chat_flow_steps(
-    db: &crate::db::DbPool,
-    flow_id: &str,
-) -> std::collections::HashMap<String, ChatFlowStep> {
-    let Ok(Some(flow)) = crate::db::repository::get_flow(db, flow_id) else {
-        return Default::default();
-    };
-    let Ok(graph) = serde_json::from_str::<crate::flow_engine::types::FlowDefinition>(&flow.flow_json)
-    else {
-        return Default::default();
-    };
-    graph
-        .nodes
-        .into_iter()
-        .map(|node| {
-            let agent_name = || {
-                let id = node.config.get("agent_id")?.as_str()?;
-                let agent = crate::db::repository::get_agent(db, id).ok()??;
-                Some(agent.display_name.filter(|n| !n.is_empty()).unwrap_or(agent.name))
-            };
-            let label = node.label.clone().filter(|l| !l.is_empty()).or_else(agent_name);
-            (
-                node.id,
-                ChatFlowStep {
-                    node_type: node.node_type,
-                    label,
-                },
-            )
-        })
-        .collect()
-}
-
 /// The status line a progress event becomes in the chat, as JSON: a block of
 /// the flow that started (`type`, optional `label`) or a tool an agent called
 /// (`tool`). Blocks that only move data in and out say nothing.
 fn chat_status(
     event: &crate::flow_engine::dispatchers::ProgressEvent,
-    steps: &std::collections::HashMap<String, ChatFlowStep>,
+    steps: &std::collections::HashMap<String, crate::flow_engine::block_names::FlowBlockName>,
 ) -> Option<String> {
     use crate::flow_engine::dispatchers::ProgressEvent;
     const SILENT: [&str; 4] = ["trigger", "output", "flow_result", "condition"];
@@ -2266,7 +2225,7 @@ fn project_studio_chat_stream_handler(
         let steps = {
             let db = db.clone();
             let flow_id = search_flow_id.clone();
-            tokio::task::spawn_blocking(move || chat_flow_steps(&db, &flow_id))
+            tokio::task::spawn_blocking(move || crate::flow_engine::block_names::flow_block_names(&db, &flow_id))
                 .await
                 .unwrap_or_default()
         };
@@ -5456,7 +5415,7 @@ mod tests {
         ] {
             steps.insert(
                 id.to_string(),
-                super::ChatFlowStep {
+                crate::flow_engine::block_names::FlowBlockName {
                     node_type: node_type.to_string(),
                     label: label.map(str::to_string),
                 },

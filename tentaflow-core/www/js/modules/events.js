@@ -139,8 +139,8 @@ function originClass(origin) { return ORIGIN_CLASS[origin] ?? 'o-system'; }
 // -----------------------------------------------------------------------------
 
 /**
- * Groups newest-first (the order the cursor pages in, so scrolling down goes
- * back in time), rows inside a group oldest-first (a turn reads forward).
+ * Runs newest-first (the order the cursor pages in, so scrolling down goes
+ * back in time); inside a run its groups and rows oldest-first.
  */
 // A step is ONE ledger entry: the closing row, which already carries the
 // duration. Its opening row and its stored content (`step_io`) are folded into
@@ -186,7 +186,7 @@ function buildItems(allRows) {
     const key = `${row.runId}#${row.segment}`;
     let group = groups.get(key);
     if (!group) {
-      group = { key, runId: row.runId, turn: row.turn, rows: [], newestMs: row.atMs, first: row };
+      group = { key, runId: row.runId, segment: row.segment, turn: row.turn, rows: [], newestMs: row.atMs, first: row };
       groups.set(key, group);
     }
     group.rows.push(row);
@@ -194,7 +194,16 @@ function buildItems(allRows) {
     if (row.seq < group.first.seq) group.first = row;
   }
 
-  const ordered = [...groups.values()].sort((a, b) => b.newestMs - a.newestMs);
+  // Runs newest-first, but the stretches of ONE run in the order they
+  // happened: a run cut into turns must read top to bottom like its flow.
+  const runNewest = new Map();
+  for (const group of groups.values()) {
+    runNewest.set(group.runId, Math.max(runNewest.get(group.runId) ?? 0, group.newestMs));
+  }
+  const ordered = [...groups.values()].sort((a, b) => (
+    a.runId === b.runId
+      ? a.segment - b.segment
+      : runNewest.get(b.runId) - runNewest.get(a.runId) || (a.runId < b.runId ? -1 : 1)));
   const items = [];
   for (const group of ordered) {
     group.rows.sort((a, b) => a.seq - b.seq);
