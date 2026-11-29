@@ -3118,18 +3118,12 @@ pub(crate) fn move_in_from_the_users_cache(
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let old = users_cache.join("tentaflow").join(launcher);
-    let free = |place: &Path| match std::fs::read_dir(place) {
-        Ok(mut entries) => entries.next().is_none(),
-        Err(_) => !place.exists(),
-    };
     let mut moved = Vec::new();
     let gguf = old.join("gguf");
-    if gguf.is_dir() && free(&models.join(launcher)) {
-        crate::paths::move_dir_whole(&gguf, &models.join(launcher))?;
+    if crate::paths::move_in_once(&gguf, &models.join(launcher))? {
         moved.push((gguf.clone(), models.join(launcher)));
     }
-    if old.is_dir() && !gguf.exists() && free(engine_home) {
-        crate::paths::move_dir_whole(&old, engine_home)?;
+    if !gguf.exists() && crate::paths::move_in_once(&old, engine_home)? {
         moved.push((old, engine_home.to_path_buf()));
     }
     Ok(moved)

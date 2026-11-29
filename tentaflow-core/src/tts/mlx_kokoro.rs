@@ -190,89 +190,68 @@ pub extern "C" fn tentaflow_register_kokoro(
 // Auto-download Kokoro 82M MLX z HuggingFace
 // =============================================================================
 
-fn kokoro_cache_dir() -> PathBuf {
-    let base = dirs::data_local_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("tentaflow")
-        .join("models")
-        .join("mlx-kokoro");
-    std::fs::create_dir_all(&base).ok();
-    base
+/// The engine's own directory under the node's models root: one directory a
+/// model, as the Swift bridge reads it. Every file is a file of the hub cache
+/// at the models root, named here once more.
+fn kokoro_dir() -> PathBuf {
+    crate::paths::models_root().join("mlx-kokoro")
 }
 
-/// Pobiera wagi + kanoniczne voices z `mlx-community/Kokoro-82M-bf16`.
-/// Caller (deploy handler) moze w configu wybrac ktore voices pobrac, default
-/// pobiera ~12 najpopularniejszych zeby cache nie urosl do 100 MB.
+/// The weights, their configuration and the standard voices of a Kokoro
+/// repository (`mlx-community/Kokoro-82M-bf16`): six female and four male
+/// American voices and two British ones, about 1 MB each. A voice the
+/// repository lacks is left out.
 pub async fn prepare_model(repo_id: &str) -> Result<PathBuf> {
-    use hf_hub::api::sync::Api;
     let safe_name = repo_id
         .replace('/', "_")
         .chars()
         .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == '.')
         .collect::<String>();
-    let target = kokoro_cache_dir().join(safe_name);
-    std::fs::create_dir_all(&target).ok();
-    std::fs::create_dir_all(target.join("voices")).ok();
+    let target = kokoro_dir().join(&safe_name);
+    // A model an earlier version kept in the user's data directory moves
+    // under the models root, once: nothing is fetched again and nothing of
+    // the engine stays outside the settings' directories.
+    if let Some(data) = dirs::data_local_dir() {
+        let old = data.join("tentaflow").join("models").join("mlx-kokoro").join(&safe_name);
+        if let Err(e) = crate::paths::move_in_once(&old, &target) {
+            tracing::warn!("[mlx-kokoro] {} was not moved: {}", old.display(), e);
+        }
+    }
 
     let already = target.join("kokoro-v1_0.safetensors").exists()
         && target.join("config.json").exists()
         && target.join("voices/af_heart.safetensors").exists();
     if already {
-        info!(
-            "[mlx-kokoro] uzywam istniejacego cache: {}",
-            target.display()
-        );
+        info!("[mlx-kokoro] prepared: {}", target.display());
         return Ok(target);
     }
 
-    let repo = repo_id.to_string();
-    let target_clone = target.clone();
-    info!("[mlx-kokoro] pobieranie {} → {}", repo, target.display());
-
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let api = Api::new().context("hf-hub Api::new")?;
-        let r = api.model(repo.clone());
-
-        // Wagi + config (~165 MB).
-        for f in ["kokoro-v1_0.safetensors", "config.json"] {
-            let src = r.get(f).with_context(|| format!("get {}/{}", repo, f))?;
-            let dst = target_clone.join(f);
-            std::fs::copy(&src, &dst)
-                .with_context(|| format!("copy {} -> {}", src.display(), dst.display()))?;
-        }
-        // Standardowy zestaw voices: 6 zenskich US + 4 meskich US + 2 GB.
-        // Po ~1 MB kazdy = 12 MB. Caller moze sie pobrac wiecej.
-        let voices = [
-            "af_heart",
-            "af_alloy",
-            "af_aoede",
-            "af_bella",
-            "af_jessica",
-            "af_nova",
-            "am_adam",
-            "am_michael",
-            "am_echo",
-            "am_fenrir",
-            "bf_alice",
-            "bm_george",
-        ];
-        for v in voices {
-            let fname = format!("voices/{}.safetensors", v);
-            // 404 oznacza brak voice w tym repo — opcjonalne, nie failujemy.
-            let src = match r.get(&fname) {
-                Ok(p) => p,
-                Err(e) => {
-                    info!("[mlx-kokoro] pomijam voice {}: {}", v, e);
-                    continue;
-                }
-            };
-            let dst = target_clone.join(&fname);
-            std::fs::copy(&src, &dst).ok();
-        }
-        Ok(())
-    })
-    .await
-    .context("blocking task panic")??;
+    info!("[mlx-kokoro] {} -> {}", repo_id, target.display());
+    let voices = [
+        "voices/af_heart.safetensors",
+        "voices/af_alloy.safetensors",
+        "voices/af_aoede.safetensors",
+        "voices/af_bella.safetensors",
+        "voices/af_jessica.safetensors",
+        "voices/af_nova.safetensors",
+        "voices/am_adam.safetensors",
+        "voices/am_michael.safetensors",
+        "voices/am_echo.safetensors",
+        "voices/am_fenrir.safetensors",
+        "voices/bf_alice.safetensors",
+        "voices/bm_george.safetensors",
+    ];
+    crate::hub::model_store::ModelStore::shared()
+        .lay_out(
+            repo_id,
+            &["kokoro-v1_0.safetensors", "config.json"],
+            &voices,
+            &target,
+            None,
+            "tts",
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("download {}: {}", repo_id, e))?;
     Ok(target)
 }
 

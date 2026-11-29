@@ -261,6 +261,49 @@ impl ModelStore {
         }
     }
 
+    /// **An engine's own directory of a repository's files.** The `required`
+    /// paths and those of `optional` the repository holds come into the hub
+    /// cache, and `dir` names each under its own path: the weights
+    /// (`.safetensors`) as one more name of the blob, every other file as a
+    /// copy, since an engine may write its small files. A node the hub does
+    /// not answer lays out what the cache holds.
+    pub async fn lay_out(
+        &self,
+        model_id: &str,
+        required: &[&str],
+        optional: &[&str],
+        dir: &Path,
+        log: Option<&crate::services::deploy::LogSink>,
+        tag: &str,
+    ) -> Result<(), String> {
+        let held = |path: &&&str| self.held_file(model_id, path).is_some();
+        let mut paths: Vec<String> = required.iter().map(|path| path.to_string()).collect();
+        match self.listing(model_id, None).await {
+            Ok(listed) => paths.extend(
+                optional
+                    .iter()
+                    .filter(|path| listed.iter().any(|name| name == *path))
+                    .map(|path| path.to_string()),
+            ),
+            Err(_) => paths.extend(optional.iter().filter(held).map(|path| path.to_string())),
+        }
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let named = ModelDownloadSelection::Files(paths.clone());
+        let snapshot = self.fetch_to_log(model_id, None, named, log, tag).await?;
+        for path in paths {
+            let (from, to) = (snapshot.join(&path), dir.join(&path));
+            let placed = if path.ends_with(".safetensors") {
+                second_name(&from, &to)
+            } else {
+                own_copy(&from, &to)
+            };
+            placed.map_err(|e| format!("place {} at {}: {e}", from.display(), to.display()))?;
+        }
+        Ok(())
+    }
+
     /// The commit of a repository's revision and its files, asked of the hub.
     async fn revision(
         &self,
@@ -1282,6 +1325,70 @@ mod tests {
             .fetch_at_to_log("org/name", "a/branch", None, named(), None, "test")
             .await;
         assert!(refused.unwrap_err().contains("invalid revision"));
+    }
+
+    /// **An engine's own directory is laid out from the hub cache**: the
+    /// required files and the optional ones the repository holds, the
+    /// weights as names of their blobs and the small files as copies. An
+    /// optional file the repository lacks is no error; a required one is.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_engines_directory_is_laid_out_from_the_hub_cache() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        let files: [(&str, &[u8]); 3] = [
+            ("model.safetensors", b"the weights"),
+            ("config.json", b"{}"),
+            ("voices/one.safetensors", b"a voice"),
+        ];
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let siblings: Vec<_> = files
+            .iter()
+            .map(|(name, bytes)| {
+                serde_json::json!({"rfilename": name, "size": bytes.len(),
+                    "blobId": hex_sha256(bytes),
+                    "lfs": {"sha256": hex_sha256(bytes), "size": bytes.len()}})
+            })
+            .collect();
+        Mock::given(method("GET"))
+            .and(path("/api/models/org/name/revision/main"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"sha": commit, "siblings": siblings})),
+            )
+            .mount(&server)
+            .await;
+        for (name, bytes) in files {
+            Mock::given(method("GET"))
+                .and(path(format!("/org/name/resolve/{commit}/{name}")))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let store = store_at(dir.path(), &server);
+        let own = dir.path().join("engine/org_name");
+        let optional = ["voices/one.safetensors", "voices/absent.safetensors"];
+        let lay_out = |required: &'static [&'static str]| {
+            let (store, own) = (&store, &own);
+            async move { store.lay_out("org/name", required, &optional, own, None, "test").await }
+        };
+        lay_out(&["model.safetensors", "config.json"]).await.unwrap();
+
+        let blobs = dir.path().join("models--org--name/blobs");
+        let inode = |path: PathBuf| std::fs::metadata(path).unwrap().ino();
+        for (name, bytes) in files {
+            assert_eq!(std::fs::read(own.join(name)).unwrap(), bytes, "{name}");
+            let shared = inode(own.join(name)) == inode(blobs.join(hex_sha256(bytes)));
+            assert_eq!(shared, name.ends_with(".safetensors"), "{name}");
+        }
+        assert!(!own.join("voices/absent.safetensors").exists());
+
+        // Laid out again, nothing is fetched again (each file was served once).
+        lay_out(&["model.safetensors", "config.json"]).await.unwrap();
+        let missing = lay_out(&["model.safetensors", "tokenizer.json"]).await;
+        assert!(missing.unwrap_err().contains("tokenizer.json"));
     }
 
     /// A revision is one plain name: nothing of a URL's or a path's syntax.

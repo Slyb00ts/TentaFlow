@@ -69,17 +69,12 @@ struct Bridge {
 unsafe impl Send for Bridge {}
 unsafe impl Sync for Bridge {}
 
-/// Folder cache dla zmergowanych snapshotow `mlx-community/whisper-* + openai
-/// tokenizer`. Obie czesci pobieramy z HF Hub i kopiujemy do jednego katalogu
-/// zeby `WhisperLoader.load(directory:)` widzial pelen zestaw plikow.
-fn mlx_whisper_cache_dir() -> PathBuf {
-    let base = dirs::data_local_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("tentaflow")
-        .join("models")
-        .join("mlx-whisper");
-    std::fs::create_dir_all(&base).ok();
-    base
+/// The engine's own directory under the node's models root: one directory a
+/// model, the MLX weights and the tokenizer of its OpenAI repository side by
+/// side, as `WhisperLoader.load(directory:)` reads them. Every file is a
+/// file of the hub cache at the models root, named here once more.
+fn mlx_whisper_dir() -> PathBuf {
+    crate::paths::models_root().join("mlx-whisper")
 }
 
 /// Mapa wariant modelu (`whisper-large-v3-turbo-4bit`) → repo z tokenizerem.
@@ -96,56 +91,46 @@ fn tokenizer_repo_for(mlx_model_id: &str) -> &'static str {
     }
 }
 
-/// Pobiera (jezeli trzeba) i przygotowuje katalog z modelem MLX Whisper +
-/// tokenizerem HF. `mlx_repo_id` to np. "mlx-community/whisper-large-v3-turbo-4bit"
-/// — pobierzemy z niego `config.json` i `model.safetensors`. Tokenizer
-/// dociagamy z `openai/whisper-large-v3-turbo` (wlasciwy dobierany przez
-/// `tokenizer_repo_for`).
-///
-/// Zwraca sciezke do scalonego katalogu, ktora mozna podac do `MLXWhisper_loadModel`.
-/// `log_sink` (opcjonalny) raportuje postep pobierania do okienka deploy.
+/// Prepares the directory of an MLX Whisper model (for example
+/// `mlx-community/whisper-large-v3-turbo-4bit`): its `config.json` and
+/// `model.safetensors`, and the tokenizer of the OpenAI repository
+/// `tokenizer_repo_for` names. Answers the directory `MLXWhisper_loadModel`
+/// is given; `log_sink` shows the download in the deploy window.
 pub async fn prepare_model(
     mlx_repo_id: &str,
     log_sink: Option<&crate::services::deploy::LogSink>,
 ) -> Result<PathBuf> {
-    use crate::services::model_download::download_with_progress;
+    let name = mlx_repo_id
+        .replace('/', "_")
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == '.')
+        .collect::<String>();
+    let target = mlx_whisper_dir().join(&name);
+    // A model an earlier version kept in the user's data directory moves
+    // under the models root, once: nothing is fetched again and nothing of
+    // the engine stays outside the settings' directories.
+    if let Some(data) = dirs::data_local_dir() {
+        let old = data.join("tentaflow").join("models").join("mlx-whisper").join(&name);
+        if let Err(e) = crate::paths::move_in_once(&old, &target) {
+            tracing::warn!("[mlx-whisper] {} was not moved: {}", old.display(), e);
+        }
+    }
 
-    let target = mlx_whisper_cache_dir().join(
-        mlx_repo_id
-            .replace('/', "_")
-            .chars()
-            .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == '.')
-            .collect::<String>(),
-    );
-    std::fs::create_dir_all(&target).context("create mlx-whisper cache dir")?;
-
-    // Sprawdzamy szybko: jezeli mamy `config.json`, `model.safetensors` i
-    // `tokenizer.json` — uznajemy katalog za przygotowany. Kasowanie cache
-    // recznie, jezeli ktos chce odswiezyc model.
+    // A directory that holds the weights, their configuration and the
+    // tokenizer is prepared; removing it prepares the model again.
     let already = target.join("config.json").exists()
         && target.join("model.safetensors").exists()
         && target.join("tokenizer.json").exists();
     if already {
-        info!(
-            "[mlx-whisper] uzywam istniejacego cache: {}",
-            target.display()
-        );
+        info!("[mlx-whisper] prepared: {}", target.display());
         return Ok(target);
     }
 
     let oai_id = tokenizer_repo_for(mlx_repo_id);
-    info!(
-        "[mlx-whisper] pobieranie {} + tokenizer z {}",
-        mlx_repo_id, oai_id
-    );
-    if let Some(sink) = log_sink {
-        sink.phase("downloading-stt", &format!("Pobieram {} …", mlx_repo_id));
-    }
-
-    // Pliki MLX (wymagane) — blad propaguje. Tokenizer (opcjonalny) — brak/404
-    // ignorujemy, bo nie kazde repo zawiera wszystkie pliki tokenizera.
-    let mlx_files = ["config.json", "model.safetensors"];
-    let oai_files = [
+    info!("[mlx-whisper] {} with the tokenizer of {}", mlx_repo_id, oai_id);
+    // The MLX files are required. Of the tokenizer's files a repository holds
+    // only some, and those it lacks are left out.
+    let tokenizer = [
         "tokenizer.json",
         "tokenizer_config.json",
         "added_tokens.json",
@@ -155,53 +140,18 @@ pub async fn prepare_model(
         "merges.txt",
         "normalizer.json",
     ];
+    let store = crate::hub::model_store::ModelStore::shared();
+    store
+        .lay_out(mlx_repo_id, &["config.json", "model.safetensors"], &[], &target, log_sink, "stt")
+        .await
+        .map_err(|e| anyhow::anyhow!("download {}: {}", mlx_repo_id, e))?;
+    store
+        .lay_out(oai_id, &[], &tokenizer, &target, log_sink, "stt")
+        .await
+        .map_err(|e| anyhow::anyhow!("download the tokenizer of {}: {}", oai_id, e))?;
 
-    for f in mlx_files.iter() {
-        let url = format!("https://huggingface.co/{}/resolve/main/{}", mlx_repo_id, f);
-        let dst = target.join(f);
-        download_with_progress(&url, &dst, f, progress_for_sink(log_sink, f))
-            .await
-            .with_context(|| format!("download {}/{}", mlx_repo_id, f))?;
-    }
-
-    for f in oai_files.iter() {
-        let url = format!("https://huggingface.co/{}/resolve/main/{}", oai_id, f);
-        let dst = target.join(f);
-        let _ = download_with_progress(&url, &dst, f, progress_for_sink(log_sink, f)).await;
-    }
-
-    info!("[mlx-whisper] gotowy: {}", target.display());
+    info!("[mlx-whisper] ready: {}", target.display());
     Ok(target)
-}
-
-/// Buduje progress callback emitujacy do `LogSink::progress` w fazie
-/// `downloading-stt`. Kazdy plik potrzebuje swiezego `ProgressFn`, bo
-/// `download_with_progress` konsumuje go przez wartosc.
-fn progress_for_sink(
-    log_sink: Option<&crate::services::deploy::LogSink>,
-    label: &str,
-) -> Option<crate::services::model_download::ProgressFn> {
-    let sink = log_sink.cloned()?;
-    let label = label.to_string();
-    Some(Box::new(move |downloaded: u64, total: u64, _l: &str| {
-        let pct: u8 = if total > 0 {
-            (((downloaded as f64 / total as f64) * 100.0).clamp(0.0, 100.0)) as u8
-        } else {
-            0
-        };
-        let line = if total > 0 {
-            format!(
-                "{}: {}/{} KB ({}%)",
-                label,
-                downloaded / 1024,
-                total / 1024,
-                pct
-            )
-        } else {
-            format!("{}: {} KB", label, downloaded / 1024)
-        };
-        sink.progress("downloading-stt", pct, &line);
-    }))
 }
 
 // Helpery `locate_dylib` + `ensure_metallib_next_to` zostaly przeniesione do

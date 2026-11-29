@@ -806,6 +806,22 @@ pub fn engine_home_in(cache: &Path, launcher: &str) -> PathBuf {
     cache.join("engines").join(launcher)
 }
 
+/// **What an earlier version kept at `old` moves to `new`, once**: only where
+/// `old` is a directory and `new` holds nothing. A place that already holds
+/// something keeps it, with the old directory beside it. Answers whether it
+/// moved.
+pub fn move_in_once(old: &Path, new: &Path) -> std::io::Result<bool> {
+    let free = match std::fs::read_dir(new) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(_) => !new.exists(),
+    };
+    if !old.is_dir() || !free {
+        return Ok(false);
+    }
+    move_dir_whole(old, new)?;
+    Ok(true)
+}
+
 /// **Moves a directory to a place that holds nothing, whole or not at all.**
 /// On one filesystem it is a rename. Across filesystems the copy is made
 /// beside the place and takes it in one step, and the source goes only after
