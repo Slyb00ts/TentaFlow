@@ -6619,6 +6619,94 @@ async fn a_stopping_leader_hands_its_partitions_to_the_replica_first() {
     shutdown_all(&nodes);
 }
 
+/// The replica order of `(topic, 0)` as the ledger of `node` holds it.
+fn replica_order_of(node: &TestNode, topic: &str) -> Vec<String> {
+    node.ledger
+        .list_for_node(TEST_INSTANCE_ID, &node.id)
+        .expect("rows of the node")
+        .into_iter()
+        .find(|r| r.topic == topic && r.partition == 0)
+        .map(|r| r.replicas)
+        .unwrap_or_default()
+}
+
+/// A graceful stop behaves like a failure for the preferred node: the
+/// handover to the replica leaves `replicas[0]` alone (owner decision
+/// 27.11), so the topic can go back to the node once it is back. A manual
+/// transfer, which is a choice of the admin, still makes its target the
+/// preferred node (PLAN-TB04 section 10).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_graceful_handover_keeps_the_preferred_node_and_a_manual_transfer_moves_it() {
+    let (nodes, _ledger, _registry, topics) = four_topics_led_by_a().await;
+    let a = find_node(&nodes, "A");
+    let b = find_node(&nodes, "B");
+
+    let manager = Arc::clone(&a.manager);
+    tokio::task::spawn_blocking(move || manager.transfer_leader(ORG, "t2", 0, "B"))
+        .await
+        .expect("join")
+        .expect("manual transfer of t2");
+    assert!(
+        wait_until(Duration::from_secs(10), || replica_order_of(b, "t2")
+            .first()
+            .map(String::as_str)
+            == Some("B"))
+        .await,
+        "a manual transfer must make its target the preferred node: {:?}",
+        replica_order_of(b, "t2")
+    );
+
+    let moved = a.manager.hand_over_leaders(Duration::from_secs(10)).await;
+    assert_eq!(moved, topics.len() - 1, "t2 is already led by B");
+    for topic in topics {
+        assert!(
+            wait_until(Duration::from_secs(10), || leader_of(&nodes, topic)
+                .as_deref()
+                == Some("B"))
+            .await,
+            "{topic} was not led by B after the handover"
+        );
+    }
+    for topic in [TOPIC, "t3", "t4"] {
+        assert_eq!(
+            replica_order_of(b, topic).first().map(String::as_str),
+            Some("A"),
+            "the handover of {topic} rewrote the preferred node: {:?}",
+            replica_order_of(b, topic)
+        );
+    }
+    shutdown_all(&nodes);
+}
+
+/// The stopped node is back (here: it never left the in-sync set) and has
+/// stayed in sync for the stable time: the topic its graceful stop handed
+/// over goes back to it by itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_topic_handed_over_by_a_graceful_stop_goes_back_to_the_stopped_node() {
+    let (nodes, _ledger, _registry, topics) = four_topics_led_by_a().await;
+    let a = find_node(&nodes, "A");
+    let moved = a.manager.hand_over_leaders(Duration::from_secs(10)).await;
+    assert_eq!(moved, topics.len());
+    assert!(
+        wait_until(Duration::from_secs(10), || leader_of(&nodes, TOPIC)
+            .as_deref()
+            == Some("B"))
+        .await
+    );
+    for node in &nodes {
+        node.svc.set_leader_return_timing(quick_return_timing());
+        spawn_leader_return_loop(node);
+    }
+    assert!(
+        wait_until(Duration::from_secs(40), || leader_of(&nodes, TOPIC)
+            .as_deref()
+            == Some("A"))
+        .await,
+        "the topic never went back to the node that was stopped"
+    );
+    shutdown_all(&nodes);
+}
+
 // ===== K6: the topic goes back to its preferred node ======================
 
 /// What the node's background loop (`init::spawn_leader_return_loop`) does,

@@ -651,35 +651,90 @@ fn spawn_leader_spread_loop(manager: Arc<ReplicationManager>, svc: Weak<crate::b
 /// only calls it. Ends with the manager, or with the engine.
 fn spawn_leader_return_loop(manager: Arc<ReplicationManager>, svc: Weak<crate::bus::BusService>) {
     let shutdown = manager.shutdown_token();
+    // Every row, this node's own included: subscribed before the first tick,
+    // so a row that arrives while it runs is not missed.
+    let mut applied = super::assignment::subscribe_any_row_applied();
     tokio::spawn(async move {
         loop {
             let Some(engine) = svc.upgrade() else {
                 return;
             };
             let timing = engine.leader_return_timing();
+            let looked_at = Instant::now();
             let stopping = shutdown.clone();
             // The tick blocks on the ledger and on other nodes.
             let tick = tokio::task::spawn_blocking(move || {
                 engine.leader_return_tick_at(std::time::Instant::now(), &|| stopping.is_cancelled())
             })
             .await;
-            let pause = match tick {
+            let (pause, idle) = match tick {
                 Ok(
                     crate::bus::leader_return::LeaderReturnTick::NoReplication
                     | crate::bus::leader_return::LeaderReturnTick::SingleNode,
-                ) => timing.idle_interval,
-                Ok(_) => timing.sample_interval,
+                ) => (timing.idle_interval, true),
+                Ok(_) => (timing.sample_interval, false),
                 Err(e) => {
                     tracing::warn!(error = %e, "leader return: the tick failed");
-                    timing.sample_interval
+                    (timing.sample_interval, false)
                 }
             };
-            tokio::select! {
-                _ = shutdown.cancelled() => return,
-                _ = tokio::time::sleep(pause) => {}
+            if !sleep_until_next_look(
+                pause,
+                idle,
+                (timing.sample_interval, looked_at),
+                &mut applied,
+                &shutdown,
+            )
+            .await
+            {
+                return;
             }
         }
     });
+}
+
+/// Sleeps `pause` before the next look of the return rule, and `false` when
+/// the node is shutting down. A loop that found nothing to watch (`idle`: one
+/// node, no replication) sleeps long, so it also ends the sleep when an
+/// assignment row is materialized, a peer's or its own: that row may be the
+/// second node it was waiting for, or the topic this node has just created.
+/// Otherwise a node whose first look came before them would not look again
+/// for the whole idle interval, five minutes by default, and the return of a
+/// topic to its preferred node would wait for it. The early look comes no
+/// sooner than `min_gap` after the previous one (`pace`: that gap and when
+/// the previous look began), so a burst of rows is one look, not many.
+async fn sleep_until_next_look(
+    pause: Duration,
+    idle: bool,
+    pace: (Duration, Instant),
+    applied: &mut tokio::sync::watch::Receiver<u64>,
+    shutdown: &tokio_util::sync::CancellationToken,
+) -> bool {
+    let (min_gap, looked_at) = pace;
+    tokio::select! {
+        _ = shutdown.cancelled() => false,
+        _ = tokio::time::sleep(pause) => true,
+        _ = applied.changed(), if idle => {
+            let wait = min_gap.saturating_sub(looked_at.elapsed());
+            tokio::select! {
+                _ = shutdown.cancelled() => false,
+                _ = tokio::time::sleep(wait) => true,
+            }
+        }
+    }
+}
+
+/// Resolves when the assignment poll is due: its tick, or an assignment row
+/// materialized since the last poll (a transfer to this node is acted on at
+/// once, not up to a tick later).
+async fn next_poll(
+    ticker: &mut tokio::time::Interval,
+    applied: &mut tokio::sync::watch::Receiver<u64>,
+) {
+    tokio::select! {
+        _ = ticker.tick() => {}
+        _ = applied.changed() => {}
+    }
 }
 
 /// Module doc's "LEDGER MATERIALIZATION SIGNAL" section: polls this node's
@@ -708,10 +763,11 @@ fn spawn_assignment_poll_loop(
         let mut unlisted = UnlistedPartitions::default();
         let mut ticker = tokio::time::interval(ASSIGNMENT_POLL_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut applied = super::assignment::subscribe_rows_applied();
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => return,
-                _ = ticker.tick() => {
+                _ = next_poll(&mut ticker, &mut applied) => {
                     let rows = tokio::task::block_in_place(|| store.list_for_node(&instance_id, &local_node_id));
                     let rows: Vec<PartitionAssignment> = match rows {
                         Ok(rows) => rows,
@@ -1033,6 +1089,87 @@ mod tests {
             !router::is_registered_for_test(&id),
             "an aborted init must unregister its half-built manager from the router"
         );
+    }
+
+    /// A loop that found nothing to watch looks again when a row arrives, not
+    /// after its whole idle interval, and not sooner than the minimum gap
+    /// after its last look; one that did watch something keeps its own pace.
+    #[tokio::test]
+    async fn an_idle_return_loop_looks_again_when_a_row_arrives() {
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let (rows_applied, mut applied) = tokio::sync::watch::channel(0u64);
+        let idle = Duration::from_secs(3600);
+        let pace = |gap_ms: u64| (Duration::from_millis(gap_ms), Instant::now());
+
+        let waiting = tokio::time::timeout(
+            Duration::from_millis(200),
+            sleep_until_next_look(idle, true, pace(0), &mut applied, &shutdown),
+        )
+        .await;
+        assert!(waiting.is_err(), "it looked again with nothing new");
+
+        rows_applied.send_modify(|count| *count += 1);
+        let woken = tokio::time::timeout(
+            Duration::from_secs(2),
+            sleep_until_next_look(idle, true, pace(0), &mut applied, &shutdown),
+        )
+        .await
+        .expect("a row must end the idle sleep");
+        assert!(woken);
+
+        rows_applied.send_modify(|count| *count += 1);
+        let began = Instant::now();
+        let paced = tokio::time::timeout(
+            Duration::from_secs(5),
+            sleep_until_next_look(idle, true, pace(400), &mut applied, &shutdown),
+        )
+        .await
+        .expect("a row must end the idle sleep");
+        assert!(paced);
+        assert!(
+            began.elapsed() >= Duration::from_millis(350),
+            "the early look came before the minimum gap: {:?}",
+            began.elapsed()
+        );
+
+        rows_applied.send_modify(|count| *count += 1);
+        let watching = tokio::time::timeout(
+            Duration::from_millis(200),
+            sleep_until_next_look(
+                Duration::from_secs(3600),
+                false,
+                pace(0),
+                &mut applied,
+                &shutdown,
+            ),
+        )
+        .await;
+        assert!(
+            watching.is_err(),
+            "a loop that watches something left its pace"
+        );
+    }
+
+    /// The poll is due at a materialized row, not only at its tick.
+    #[tokio::test]
+    async fn the_assignment_poll_is_due_when_a_row_is_materialized() {
+        let mut ticker = tokio::time::interval(Duration::from_secs(3600));
+        ticker.tick().await;
+        let (rows_applied, mut applied) = tokio::sync::watch::channel(0u64);
+
+        let waiting = tokio::time::timeout(
+            Duration::from_millis(200),
+            next_poll(&mut ticker, &mut applied),
+        )
+        .await;
+        assert!(waiting.is_err(), "the poll was due with nothing to do");
+
+        rows_applied.send_modify(|count| *count += 1);
+        let started = Instant::now();
+        tokio::time::timeout(Duration::from_secs(2), next_poll(&mut ticker, &mut applied))
+            .await
+            .expect("a materialized row must make the poll due at once");
+        assert!(started.elapsed() < Duration::from_millis(500));
     }
 
     #[test]

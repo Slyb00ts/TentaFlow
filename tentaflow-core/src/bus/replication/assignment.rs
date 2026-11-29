@@ -70,6 +70,97 @@ use crate::db::repository::DbBusPartitionAssignment;
 use crate::db::DbPool;
 use crate::sync::ledger::OperationId;
 
+/// Counts the assignment rows that reached this process from a peer. The
+/// assignment poll (`init::spawn_assignment_poll_loop`) waits on it next to
+/// its tick, so a row that arrives (a transfer to this node, say) is acted on
+/// at once rather than at the next tick: the node that handed the partition
+/// over stops serving it as soon as the move is admitted, and the writes in
+/// between are refused until the new leader applies the row. A row this node
+/// minted itself is not counted: its author acts on it explicitly, after the
+/// majority admitted it.
+static ROWS_APPLIED: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> =
+    std::sync::OnceLock::new();
+
+/// Counts every assignment row materialized here, this node's own included.
+/// The idle return loop (`init::spawn_leader_return_loop`) waits on it: a node
+/// that started alone and then creates a replicated topic, or wins an
+/// election, must look again at once, not after its idle interval.
+static ANY_ROW_APPLIED: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> =
+    std::sync::OnceLock::new();
+
+fn rows_applied() -> &'static tokio::sync::watch::Sender<u64> {
+    ROWS_APPLIED.get_or_init(|| tokio::sync::watch::channel(0).0)
+}
+
+fn any_row_applied() -> &'static tokio::sync::watch::Sender<u64> {
+    ANY_ROW_APPLIED.get_or_init(|| tokio::sync::watch::channel(0).0)
+}
+
+/// Wakes the assignment poll (and the idle return loop).
+pub fn notify_rows_applied() {
+    #[cfg(test)]
+    let _shared = (!test_gate::HOLDS.with(|held| held.get())).then(|| test_gate::GATE.read());
+    rows_applied().send_modify(|count| *count += 1);
+    any_row_applied().send_modify(|count| *count += 1);
+}
+
+/// Announces that an assignment row was materialized (called by the ledger
+/// materializer after the row is committed). `own`: this node minted it. Only
+/// a row from a peer wakes the assignment poll; every row wakes the idle
+/// return loop.
+pub fn notify_row_materialized(own: bool) {
+    if !own {
+        notify_rows_applied();
+        return;
+    }
+    #[cfg(test)]
+    let _shared = (!test_gate::HOLDS.with(|held| held.get())).then(|| test_gate::GATE.read());
+    any_row_applied().send_modify(|count| *count += 1);
+}
+
+/// The notifier is process-wide, so a test that asserts on whether it fired
+/// must not share the process with another test that applies assignment rows.
+/// Every notification takes the gate shared; such a test takes it exclusive.
+#[cfg(test)]
+pub(crate) mod test_gate {
+    use std::cell::Cell;
+
+    pub(super) static GATE: parking_lot::RwLock<()> = parking_lot::RwLock::new(());
+    thread_local! {
+        pub(super) static HOLDS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) struct Exclusive(#[allow(dead_code)] parking_lot::RwLockWriteGuard<'static, ()>);
+
+    impl Drop for Exclusive {
+        fn drop(&mut self) {
+            HOLDS.with(|held| held.set(false));
+        }
+    }
+
+    /// No other test notifies while the returned guard lives; this thread's
+    /// own notifications go through. A notification from another thread (a
+    /// spawned task, say) while the guard is held waits for it, and deadlocks
+    /// if the holder waits for that thread in turn: keep the work under the
+    /// guard on the test's own thread.
+    pub(crate) fn exclusive() -> Exclusive {
+        let guard = GATE.write();
+        HOLDS.with(|held| held.set(true));
+        Exclusive(guard)
+    }
+}
+
+/// A receiver that sees every `notify_rows_applied` from now on.
+pub fn subscribe_rows_applied() -> tokio::sync::watch::Receiver<u64> {
+    rows_applied().subscribe()
+}
+
+/// A receiver that sees every row materialized here from now on, own rows
+/// included.
+pub fn subscribe_any_row_applied() -> tokio::sync::watch::Receiver<u64> {
+    any_row_applied().subscribe()
+}
+
 /// One partition's leader/replica/ISR assignment, as recorded in the sync
 /// ledger (PLAN-M2 §1c). `isr` is the only field NOT written to the ledger
 /// on every change (PLAN-M2 §2's note: it is a fast-changing snapshot,

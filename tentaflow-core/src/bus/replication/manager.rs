@@ -2756,7 +2756,7 @@ impl ReplicationManager {
             LocalRole::NotReplica => {
                 // What it had earned for the partition ends with its place in
                 // it: a replica added back at the same epoch starts unproven.
-                if let Some((_, gone)) = self.registry.remove(&key) {
+                if let Some(gone) = self.remove_entry_stopping(&key) {
                     self.follower_factory.forget_caught_up(&gone.assignment);
                 }
             }
@@ -2972,22 +2972,34 @@ impl ReplicationManager {
     }
 
     pub(crate) fn forget_partition(&self, key: &PartitionKey) {
-        if let Some((_, mut entry)) = self.registry.remove(key) {
+        if let Some(entry) = self.remove_entry_stopping(key) {
             tracing::info!(
                 org_id = %key.0, topic = %key.1, partition = key.2,
                 epoch = entry.assignment.leader_epoch,
                 role = ?entry.role,
                 "replication: dropping a partition this node no longer replicates"
             );
-            if let Some(leader) = entry.leader.take() {
-                leader.stop();
-            }
-            if let Some(follower) = entry.follower.take() {
-                follower.stop();
-            }
             self.follower_factory.forget_caught_up(&entry.assignment);
             self.notify_assignments_changed();
         }
+    }
+
+    /// Takes the entry of `key` out of the registry and stops the handles it
+    /// held. Neither `GlueLeaderHandle` nor `GlueFollowerRunner` implements
+    /// `Drop`, so a handle that is merely dropped with its entry leaves its
+    /// supervisors running: a leader handle keeps redialing the replicas with
+    /// the epoch it was built for, and they keep refusing it as stale.
+    fn remove_entry_stopping(&self, key: &PartitionKey) -> Option<PartitionEntry> {
+        let (_, mut entry) = self.registry.remove(key)?;
+        // Outside the registry's guard: `stop()` blocks on the engine's
+        // writer thread.
+        if let Some(leader) = entry.leader.take() {
+            leader.stop();
+        }
+        if let Some(follower) = entry.follower.take() {
+            follower.stop();
+        }
+        Some(entry)
     }
 
     /// Puts the leader handle `apply_assignment` just spawned into the
@@ -3027,8 +3039,15 @@ impl ReplicationManager {
         open: bool,
     ) -> Result<Arc<dyn LeaderHandle>, Arc<dyn LeaderHandle>> {
         let handle: Arc<dyn LeaderHandle> = Arc::from(handle);
-        match self.registry.get_mut(key) {
-            Some(mut e) => {
+        // One `entry` call decides between "occupied" and "vacant" under the
+        // shard's lock. Two first assignments of one key (the poll and an
+        // accepted `Hello` waiting for its row) both reach this point with no
+        // entry; a `get_mut` followed by an `insert` let the second insert
+        // replace the first's entry and drop its live leader handle, which then
+        // dialed the replicas with its epoch for as long as the process ran.
+        match self.registry.entry(key.clone()) {
+            dashmap::mapref::entry::Entry::Occupied(mut occupied) => {
+                let e = occupied.get_mut();
                 if e.role == LocalRole::Leader
                     && e.leader.is_none()
                     && e.assignment.leader_node_id == assignment.leader_node_id
@@ -3044,38 +3063,34 @@ impl ReplicationManager {
                     Err(handle)
                 }
             }
-            None => {
-                // No entry: either this key never had one (a first assignment,
-                // which ran no `stop()` and so raced nothing) or another call
-                // removed it. Inserting is right in the first case and harmless
-                // in the second — the next assignment poll reconciles it.
-                self.registry.insert(
-                    key.clone(),
-                    PartitionEntry {
-                        assignment: assignment.clone(),
-                        role: LocalRole::Leader,
-                        leader: Some({
-                            if open {
-                                handle.open_writes();
-                            }
-                            Arc::clone(&handle)
-                        }),
-                        follower: None,
-                        unfollowed_since: Instant::now(),
-                        unreconciled: false,
-                        cutting: false,
-                        leader_heard: true,
-                        not_in_sync_logged_at: None,
-                        log_read_warned: false,
-                        quorum_lost_since: None,
-                        abdicated_epoch: None,
-                        promised_epoch: 0,
-                        promised_to: None,
-                        stand_after: None,
-                        promotion: PromotionState::Idle,
-                        leadership: self.next_leadership(),
-                    },
-                );
+            dashmap::mapref::entry::Entry::Vacant(vacant) => {
+                // No entry: this key never had one (a first assignment, which
+                // ran no `stop()` and so raced nothing), or another call
+                // removed it, and the next assignment poll reconciles it.
+                vacant.insert(PartitionEntry {
+                    assignment: assignment.clone(),
+                    role: LocalRole::Leader,
+                    leader: Some({
+                        if open {
+                            handle.open_writes();
+                        }
+                        Arc::clone(&handle)
+                    }),
+                    follower: None,
+                    unfollowed_since: Instant::now(),
+                    unreconciled: false,
+                    cutting: false,
+                    leader_heard: true,
+                    not_in_sync_logged_at: None,
+                    log_read_warned: false,
+                    quorum_lost_since: None,
+                    abdicated_epoch: None,
+                    promised_epoch: 0,
+                    promised_to: None,
+                    stand_after: None,
+                    promotion: PromotionState::Idle,
+                    leadership: self.next_leadership(),
+                });
                 Ok(handle)
             }
         }
@@ -3196,20 +3211,16 @@ impl ReplicationManager {
         assignment: &PartitionAssignment,
         role: LocalRole,
     ) {
-        let ours = match self.registry.get(key) {
-            Some(e) => {
-                e.role == role
-                    && e.leader.is_none()
-                    && e.follower.is_none()
-                    && e.assignment.leader_node_id == assignment.leader_node_id
-                    && e.assignment.replicas == assignment.replicas
-                    && e.assignment.leader_epoch == assignment.leader_epoch
-            }
-            None => false,
-        };
-        if ours {
-            self.registry.remove(key);
-        }
+        // Checked and removed under one lock: a handle attached between a
+        // read and a remove would be dropped with the entry, not stopped.
+        self.registry.remove_if(key, |_, e| {
+            e.role == role
+                && e.leader.is_none()
+                && e.follower.is_none()
+                && e.assignment.leader_node_id == assignment.leader_node_id
+                && e.assignment.replicas == assignment.replicas
+                && e.assignment.leader_epoch == assignment.leader_epoch
+        });
     }
 
     /// `IrohMeshEvent::PeerDisconnected` handling (PLAN-M2 §1b): an
@@ -6155,6 +6166,19 @@ impl ReplicationCoordinator for ReplicationManager {
     }
 }
 
+/// What a transfer does to the preferred leader (`replicas[0]`, PLAN-TB04
+/// section 3.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreferredLeader {
+    /// The target becomes the preferred leader: a manual transfer and a
+    /// rebalance are a choice, and the automatic return must not undo it.
+    MoveTo,
+    /// The order is left as it is, like after a failure: the handover of a
+    /// graceful stop is temporary, and the topic goes back to the node once
+    /// it is back (owner decision 27.11).
+    Keep,
+}
+
 impl ReplicationManager {
     /// Runs the transfer (or, `dry_run`, only its checks) of `(org, topic,
     /// partition)` to `target` on the node that leads the partition: here
@@ -6185,6 +6209,7 @@ impl ReplicationManager {
                 target,
                 dry_run,
                 restore,
+                PreferredLeader::MoveTo,
                 expected.map(|e| (e.node_id.as_str(), e.epoch)),
                 None,
             );
@@ -6274,9 +6299,13 @@ impl ReplicationManager {
     /// ledger says) and the answer is `TransferOutcomeUnknown`: nothing may
     /// be written here while the partition may already be led elsewhere.
     ///
-    /// A move to a node other than the preferred one (`replicas[0]`) makes
-    /// the target the preferred node, so that the return of the preferred
-    /// leader (K6) does not undo it; a return to it changes nothing.
+    /// With `PreferredLeader::MoveTo`, a move to a node other than the
+    /// preferred one (`replicas[0]`) makes the target the preferred node, so
+    /// that the return of the preferred leader (K6) does not undo it; a
+    /// return to it changes nothing. `PreferredLeader::Keep` leaves the
+    /// replica order as it is, like a failover does: the handover of a
+    /// graceful stop (`hand_over_leaders`) is temporary, and the topic goes
+    /// back to the stopped node once it is back (owner decision 27.11).
     /// `restore` (a rollback) names the replica order to leave behind.
     fn transfer_leader_here(
         &self,
@@ -6284,6 +6313,7 @@ impl ReplicationManager {
         target: &str,
         dry_run: bool,
         restore: &[String],
+        preferred: PreferredLeader,
         expected: Option<(&str, u32)>,
         deadline: Option<Instant>,
     ) -> Result<u32, ReplError> {
@@ -6426,7 +6456,9 @@ impl ReplicationManager {
         };
         if !restore.is_empty() && same_nodes(restore, &assignment.replicas) {
             proposed.replicas = restore.to_vec();
-        } else if assignment.replicas.first().map(String::as_str) != Some(target) {
+        } else if preferred == PreferredLeader::MoveTo
+            && assignment.replicas.first().map(String::as_str) != Some(target)
+        {
             proposed.replicas.retain(|n| n != target);
             proposed.replicas.insert(0, target.to_string());
         }
@@ -6518,6 +6550,11 @@ impl ReplicationManager {
                 partition,
             });
         }
+        // The row of the move is already in this node's ledger (minted here),
+        // and its poll does not wake for a row the node minted. Without this
+        // the old leader stays `NotReplica`, refusing the new leader's dial,
+        // until the poll's next tick, and acks=all writes wait for it.
+        super::assignment::notify_rows_applied();
         self.audit.transfer(
             org,
             topic,
@@ -6571,7 +6608,15 @@ impl ReplicationManager {
                 if Instant::now() >= deadline {
                     break;
                 }
-                match me.transfer_leader_here(&key, &target, false, &[], None, Some(deadline)) {
+                match me.transfer_leader_here(
+                    &key,
+                    &target,
+                    false,
+                    &[],
+                    PreferredLeader::Keep,
+                    None,
+                    Some(deadline),
+                ) {
                     Ok(_) => {
                         counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     }
@@ -6689,6 +6734,7 @@ impl ReplicationManager {
                 &target,
                 dry_run,
                 &restore,
+                PreferredLeader::MoveTo,
                 expected
                     .as_ref()
                     .map(|(node, epoch)| (node.as_str(), *epoch)),
@@ -8992,6 +9038,77 @@ mod tests {
             PartitionRole::Unavailable {
                 reason: UnavailableReason::NoAssignment
             }
+        );
+    }
+
+    /// The poll and an accepted `Hello` waiting for its row both apply the first
+    /// row of a partition. Each spawns a leader handle, and the registry keeps
+    /// one: the other is stopped, not dropped, because a dropped handle keeps
+    /// dialing the replicas with its epoch (`GlueLeaderHandle` has no `Drop`).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_first_assignments_of_a_partition_leave_one_leader_handle_running() {
+        for round in 0..200 {
+            let fx = build("l");
+            let a = assignment("org", "orders", 0, "l", &["l", "f1"], &["l"], 1);
+            let applies: Vec<_> = (0..6)
+                .map(|_| {
+                    let manager = Arc::clone(&fx.manager);
+                    let a = a.clone();
+                    tokio::spawn(async move { manager.apply_assignment(a).await })
+                })
+                .collect();
+            for apply in applies {
+                apply.await.expect("apply task");
+            }
+            let handles = fx.leader_factory.handles.lock();
+            let running = handles
+                .iter()
+                .filter(|h| !h.stopped.load(Ordering::SeqCst))
+                .count();
+            assert_eq!(
+                running,
+                1,
+                "round {round}: {} handles spawned, {running} still running; the registry holds one",
+                handles.len()
+            );
+        }
+    }
+
+    /// A node that is no longer a replica stops the handles its entry still
+    /// holds, also the ones attached while its own stop was running.
+    #[tokio::test]
+    async fn removing_an_entry_stops_the_handles_it_holds() {
+        let fx = build("l");
+        let a = assignment("org", "orders", 0, "l", &["l", "f1"], &["l"], 1);
+        fx.manager.apply_assignment(a).await;
+        let key = ("org".to_string(), "orders".to_string(), 0u32);
+        let runner = Arc::new(FakeFollowerHandle {
+            leo: AtomicU64::new(0),
+            hw: AtomicU64::new(0),
+            lease_expired: AtomicBool::new(false),
+            log_epoch: AtomicU32::new(0),
+            committed: AtomicU64::new(0),
+            disconnected: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            frame_age_ms: AtomicU64::new(0),
+            leader_isr: Mutex::new(None),
+        });
+        fx.manager.registry.get_mut(&key).unwrap().follower = Some(Box::new(FakeFollowerRunner {
+            shared: Arc::clone(&runner),
+        }));
+
+        assert!(fx.manager.remove_entry_stopping(&key).is_some());
+
+        assert!(fx.manager.registry.get(&key).is_none());
+        assert!(
+            fx.leader_factory.handles.lock()[0]
+                .stopped
+                .load(Ordering::SeqCst),
+            "the leader handle of a removed entry was dropped, not stopped"
+        );
+        assert!(
+            runner.stopped.load(Ordering::SeqCst),
+            "the follower runner of a removed entry was dropped, not stopped"
         );
     }
 

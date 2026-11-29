@@ -729,7 +729,7 @@ pub fn apply_core_operation_locally(
         return Ok(None);
     };
     let operation = runtime.ledger.get_operation(op_id)?;
-    crate::sync::core_materializer::apply_core_operation(pool, &operation).map(Some)
+    crate::sync::core_materializer::apply_own_core_operation(pool, &operation).map(Some)
 }
 
 /// Local node id of the running sync runtime, if started. Used by callers that

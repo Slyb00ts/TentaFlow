@@ -927,6 +927,34 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
     samą logikę etykiet co lista replik, w odniesieniu do wszystkich zaufanych
     węzłów: gdy lider dzieli nazwę hosta z którymkolwiek z nich, nazwa jest
     pusta, a UI pokazuje krótkie id.
+  - Węzeł, któremu przekazano partycję (przy przeniesieniu lub łagodnym
+    zatrzymaniu poprzedniego lidera), przejmuje ją od razu po zmaterializowaniu
+    wiersza przypisania, a nie dopiero przy kolejnym odczycie co 1 s. Zapisy
+    dostają `not_leader` krócej niż dotąd (ok. 1 s przy zatrzymaniu lidera).
+  - Przekazanie liderów przy łagodnym zatrzymaniu nodu nie zmienia już
+    preferowanego lidera (`replicas[0]`), tak jak awaria. Po powrocie nodu i
+    stabilnym ISR automatyczny powrót (K6) oddaje mu partycje. Ręczne
+    przeniesienie i rozłożenie prowadzenia nadal przepisują preferowany node.
+  - Automatyczny powrót preferowanego lidera (K6): pętla, której pierwsze
+    spojrzenie wypadło przed wierszami od pozostałych węzłów (jeden węzeł, brak
+    replikacji), spała domyślne 5 minut, zanim zauważyła drugi węzeł. Teraz
+    kończy ten sen, gdy dojdzie wiersz przypisania od innego węzła. Wiersz
+    zapisany przez sam węzeł nie budzi odczytu przypisań, żeby autor nie działał
+    na własnej propozycji przed przyjęciem jej przez większość.
+  - Dwa równoczesne pierwsze zastosowania wiersza tej samej partycji (odczyt
+    przypisań i oczekujące na wiersz połączenie lidera) nie gubią już uchwytu
+    lidera: rejestr wstawia wpis atomowo, przegrany uchwyt jest zatrzymywany, a
+    usunięcie wpisu zatrzymuje uchwyty, które trzymał. Zgubiony uchwyt łączył
+    się z replikami ze starą epoką bez końca, a repliki odmawiały mu jako
+    nieaktualnemu.
+  - Pętla powrotu budzi się także od wierszy zapisanych przez sam węzeł (nowy
+    temat, wygrane wybory), nie częściej niż co `sample_interval`. Stary lider
+    po przeniesieniu od razu stosuje wiersz ruchu zamiast czekać na kolejny
+    odczyt, więc krócej odmawia nowemu liderowi.
+  - Stan relay w ekranie sieci (`relay_health`) opiera się na połączeniu
+    samego iroh z relay. Osobna próbka HTTP idzie przez inny resolver DNS i
+    potrafiła zgłosić „unreachable” dla relay, z którym iroh był połączony.
+    Bez działającego iroh liczy się sama próbka, jak dotąd.
 
 ### Limity i SLA usług (TB-03)
 

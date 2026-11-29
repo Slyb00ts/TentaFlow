@@ -1515,6 +1515,20 @@ impl IrohMeshManager {
         self.drop_dead_session(remote_hex, stable_id, last_heard)
     }
 
+    /// Whether this node's iroh endpoint is connected to `relay` as a home
+    /// relay: the state the endpoint itself holds, resolved through its own
+    /// DNS, which is what matters for the mesh and which an outside probe of
+    /// the same name can disagree with.
+    pub fn home_relay_connected(&self, relay: &RelayUrl) -> bool {
+        use iroh::Watcher as _;
+        self.endpoint
+            .inner()
+            .home_relay_status()
+            .get()
+            .iter()
+            .any(|status| status.url() == relay && status.is_connected())
+    }
+
     /// This process's incarnation, as announced to peers.
     pub fn incarnation(&self) -> u64 {
         self.incarnation

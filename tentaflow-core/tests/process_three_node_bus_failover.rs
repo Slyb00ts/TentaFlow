@@ -1514,7 +1514,28 @@ fn restarted_peer_is_replicated_to_again(relay: Option<String>) {
     // to the ledger row, which says nothing about a stream. The leader is asked
     // for, since a failover may have moved it.
     let (victim_id, survivor_id) = (victim.node_id.clone(), survivor.node_id.clone());
-    let replicated = |victim: &mut ChildNode, survivor: &mut ChildNode, p: u32| -> bool {
+    let replicated = |victim: &mut ChildNode,
+                      survivor: &mut ChildNode,
+                      p: u32,
+                      assigned_leader_only: bool|
+     -> bool {
+        // Before the kill the partition counts only once the node it was
+        // assigned to leads it: the creation placement (epoch 1) leads it,
+        // with the other node in its set, until the assignment above reaches
+        // the nodes, and that is not the state to go on from.
+        if assigned_leader_only {
+            let (node, other) = if led_by_victim(p) {
+                (&mut *victim, &survivor_id)
+            } else {
+                (&mut *survivor, &victim_id)
+            };
+            return node
+                .command(&format!("ROLE {ORG_ID} {TOPIC4} {p}"))
+                .contains("Leader")
+                && node
+                    .command(&format!("ISR {ORG_ID} {TOPIC4} {p}"))
+                    .contains(other.as_str());
+        }
         for (node, other) in [(&mut *victim, &survivor_id), (&mut *survivor, &victim_id)] {
             if node
                 .command(&format!("ROLE {ORG_ID} {TOPIC4} {p}"))
@@ -1528,7 +1549,7 @@ fn restarted_peer_is_replicated_to_again(relay: Option<String>) {
         false
     };
     let deadline = Instant::now() + Duration::from_secs(60);
-    while !(0..PARTS).all(|p| replicated(&mut victim, &mut survivor, p)) {
+    while !(0..PARTS).all(|p| replicated(&mut victim, &mut survivor, p, true)) {
         assert!(Instant::now() < deadline, "the partitions never settled");
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -1613,7 +1634,7 @@ fn restarted_peer_is_replicated_to_again(relay: Option<String>) {
     let deadline = started + Duration::from_secs(40);
     loop {
         let missing: Vec<u32> = (0..PARTS)
-            .filter(|p| !replicated(&mut victim, &mut survivor, *p))
+            .filter(|p| !replicated(&mut victim, &mut survivor, *p, false))
             .collect();
         if missing.is_empty() {
             break;
@@ -2577,6 +2598,19 @@ async fn child_main() {
             sample_interval: Duration::from_millis(500),
             idle_interval: Duration::from_millis(500),
         });
+    } else {
+        // The rule gathers a topic led by several nodes at once, and the tests
+        // that build such a topic on purpose (the restart tests of a split
+        // topic) are about the mesh, not about the rule. Only a test that sets
+        // the stable time above runs it. The switch is per instance: the key is
+        // built from the id of the engine this child runs, so it cannot name
+        // another one.
+        tentaflow_core::db::repository::set_setting(
+            &db,
+            &tentaflow_core::bus::leader_return::leader_return_setting_key(svc.instance_id()),
+            "off",
+        )
+        .expect("switch the leader return off");
     }
 
     let assignment_store = SqliteLedgerAssignmentStore::new(db.clone());

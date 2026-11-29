@@ -161,6 +161,29 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
     )
 }
 
+thread_local! {
+    /// Set while this thread applies an operation its own node just minted.
+    static APPLYING_OWN_OPERATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `apply_core_operation` for an operation this node minted itself (the
+/// author converging its own row at mint time, `runtime::
+/// apply_core_operation_locally`). The row is not news to this node, so it
+/// does not wake the replication poll: that wake is for rows that arrive
+/// from peers, and an author acting on its own proposal before the majority
+/// admitted it would stop the old leader mid-transfer and read its own
+/// election as a failover.
+pub fn apply_own_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerResult<usize> {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            APPLYING_OWN_OPERATION.with(|flag| flag.set(self.0));
+        }
+    }
+    let _reset = Reset(APPLYING_OWN_OPERATION.with(|flag| flag.replace(true)));
+    apply_core_operation(pool, operation)
+}
+
 pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerResult<usize> {
     if operation.body.addon_id != CORE_SYNC_ADDON_ID {
         return Err(SyncLedgerError::Runtime(format!(
@@ -375,6 +398,16 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
 
     tx.commit()
         .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+
+    // A row that moves a partition to this node (a transfer) is acted on by the
+    // replication manager's poll, which this wakes instead of leaving the row to
+    // wait for the poll's next tick. Only rows that came from a peer: a row
+    // this node minted is applied by its poll as it always was.
+    if rows > 0 && descriptor.kind == CoreSyncResourceKind::BusPartitionAssignment {
+        crate::bus::replication::assignment::notify_row_materialized(
+            APPLYING_OWN_OPERATION.with(|flag| flag.get()),
+        );
+    }
 
     // The gates of this node are built from the stored policies, so an applied
     // change has to move the generation the registry compares against, exactly
@@ -9236,6 +9269,74 @@ mod tests {
         assert_eq!(
             stored.environment, "test",
             "environment is inherited from the topic row"
+        );
+    }
+
+    /// A materialized assignment row wakes the replication poll: it is how the
+    /// node a partition was transferred to starts leading it within moments
+    /// of the row arriving, not up to a poll interval later.
+    #[test]
+    fn a_materialized_bus_partition_assignment_wakes_the_replication_poll() {
+        let _alone = crate::bus::replication::assignment::test_gate::exclusive();
+        let db = bus_db();
+        let topic_op = bus_topic_op(
+            &bus_topic_row("org-1", "orders.created"),
+            ActionType::Insert,
+        );
+        apply_core_operation(&db, &topic_op).unwrap();
+        let mut woken = crate::bus::replication::assignment::subscribe_rows_applied();
+        woken.mark_unchanged();
+
+        let assignment = test_assignment("org-1", "orders.created", 0, "node-a", 1);
+        let op = bus_assignment_op(&assignment, ActionType::Insert);
+        assert_eq!(apply_core_operation(&db, &op).unwrap(), 1);
+
+        assert!(
+            woken.has_changed().unwrap(),
+            "the row was applied without waking the poll"
+        );
+    }
+
+    /// A row this node minted itself and converged at mint time is not news:
+    /// waking the poll for it would make the proposer act on its own proposal
+    /// before the majority admitted it.
+    #[test]
+    fn a_bus_partition_assignment_this_node_minted_does_not_wake_the_replication_poll() {
+        let _alone = crate::bus::replication::assignment::test_gate::exclusive();
+        let db = bus_db();
+        let topic_op = bus_topic_op(
+            &bus_topic_row("org-1", "orders.created"),
+            ActionType::Insert,
+        );
+        apply_core_operation(&db, &topic_op).unwrap();
+        let mut woken = crate::bus::replication::assignment::subscribe_rows_applied();
+        woken.mark_unchanged();
+        let mut any = crate::bus::replication::assignment::subscribe_any_row_applied();
+        any.mark_unchanged();
+
+        let own = bus_assignment_op(
+            &test_assignment("org-1", "orders.created", 0, "node-a", 1),
+            ActionType::Insert,
+        );
+        assert_eq!(apply_own_core_operation(&db, &own).unwrap(), 1);
+        assert!(
+            !woken.has_changed().unwrap(),
+            "a row this node minted woke the poll"
+        );
+        assert!(
+            any.has_changed().unwrap(),
+            "a row this node minted did not wake the idle return loop, which is waiting for \
+             the topics of a node that started alone"
+        );
+
+        let from_peer = bus_assignment_op(
+            &test_assignment("org-1", "orders.created", 1, "node-b", 1),
+            ActionType::Insert,
+        );
+        assert_eq!(apply_core_operation(&db, &from_peer).unwrap(), 1);
+        assert!(
+            woken.has_changed().unwrap(),
+            "a row from a peer did not wake the poll (the own-row flag stuck?)"
         );
     }
 

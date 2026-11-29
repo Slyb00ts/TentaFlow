@@ -177,12 +177,6 @@ pub async fn start_mesh_pipeline(
         bind_addr_actual.clone(),
     )));
     let background_shutdown = CancellationToken::new();
-    spawn_relay_health_monitor(
-        relay_url_for_health,
-        bind_addr_actual,
-        relay_health.clone(),
-        background_shutdown.clone(),
-    );
 
     // Pin interfejsu + filtry advertise z GUI musza dotrzec do transportu iroh,
     // nie tylko do warstwy NodeInfo. Bez tego iroh enumeruje wszystkie karty
@@ -239,6 +233,22 @@ pub async fn start_mesh_pipeline(
     match IrohMeshManager::new(iroh_cfg, security_for_mesh).await {
         Ok(quic_mesh) => {
             let local_node_id = quic_mesh.node_id();
+
+            // The relay is healthy when iroh itself is connected to it: the
+            // monitor's own HTTP probe resolves the name through another
+            // resolver than iroh and can fail where iroh connects.
+            let iroh_view = relay_url_for_health.clone().map(|relay| {
+                let mesh = quic_mesh.clone();
+                Arc::new(move || mesh.home_relay_connected(&relay))
+                    as crate::mesh::relay_health::HomeRelayView
+            });
+            spawn_relay_health_monitor(
+                relay_url_for_health,
+                bind_addr_actual,
+                relay_health.clone(),
+                background_shutdown.clone(),
+                iroh_view,
+            );
 
             // F2 P5 — register the mesh broadcast-on-rotate hook so the
             // on-disk key watcher in `services::mod` can push the rotated
@@ -494,6 +504,14 @@ pub async fn start_mesh_pipeline(
         }
         Err(e) => {
             error!("Nie udalo sie utworzyc IrohMeshManager: {}", e);
+            // No iroh to ask: the probe alone says whether the relay answers.
+            spawn_relay_health_monitor(
+                relay_url_for_health,
+                bind_addr_actual,
+                relay_health.clone(),
+                background_shutdown.clone(),
+                None,
+            );
             let mut local_node_info = node_info_collector::collect_node_info(app_node_id);
             if let Some(db) = &db_pool {
                 local_node_info.environment =
