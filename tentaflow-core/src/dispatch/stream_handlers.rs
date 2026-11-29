@@ -5442,6 +5442,45 @@ mod tests {
     };
     use super::super::SessionAuthKind;
 
+    /// The chat names top-level blocks and tool calls only: blocks of an
+    /// agent's own flow are unknown to the step map and plumbing blocks say
+    /// nothing a user could read.
+    #[test]
+    fn chat_status_names_flow_blocks_and_tools_only() {
+        use crate::flow_engine::dispatchers::ProgressEvent;
+        let mut steps = std::collections::HashMap::new();
+        for (id, node_type, label) in [
+            ("rerank", "reranker", None),
+            ("answer", "agent", Some("RAG Odpowiedź")),
+            ("gate", "condition", Some("Pewny fragment?")),
+        ] {
+            steps.insert(
+                id.to_string(),
+                super::ChatFlowStep {
+                    node_type: node_type.to_string(),
+                    label: label.map(str::to_string),
+                },
+            );
+        }
+        let started = |id: &str| ProgressEvent::NodeStarted {
+            node_id: id.to_string(),
+            node_type: String::new(),
+        };
+        let status = |event: &ProgressEvent| {
+            super::chat_status(event, &steps)
+                .map(|raw| serde_json::from_str::<serde_json::Value>(&raw).unwrap())
+        };
+        assert_eq!(status(&started("rerank")).unwrap()["type"], "reranker");
+        assert_eq!(status(&started("answer")).unwrap()["label"], "RAG Odpowiedź");
+        assert!(status(&started("gate")).is_none());
+        assert!(status(&started("m1")).is_none());
+        let tool = ProgressEvent::ToolCallStarted {
+            call_id: "c1".into(),
+            name: "core.project_search".into(),
+        };
+        assert_eq!(status(&tool).unwrap()["tool"], "core.project_search");
+    }
+
     #[test]
     fn a_busy_model_service_keeps_its_stable_text_on_the_stream_edge() {
         use crate::flow_engine::dispatcher::DispatchError;

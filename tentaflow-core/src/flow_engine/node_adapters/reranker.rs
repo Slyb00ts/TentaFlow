@@ -66,6 +66,9 @@ enum InputShape {
     VectorHits,
 }
 
+/// Envelope meta key carrying the best relevance score of the last model rerank.
+pub const META_TOP_SCORE: &str = "rerank_top_score";
+
 pub struct RerankerNodeAdapter;
 
 impl RerankerNodeAdapter {
@@ -497,6 +500,12 @@ impl NodeAdapter for RerankerNodeAdapter {
             );
         }
 
+        // How sure the reranker is of its best fragment: a flow branches on it
+        // (a low score means the plain search found nothing certain).
+        let top_score = ranked.first().map(|(score, _)| *score).unwrap_or(0.0);
+        out.meta
+            .insert(META_TOP_SCORE.to_string(), serde_json::json!(top_score));
+
         out.payload = FlowValue::Json(serde_json::json!({ "ranked": ranked_json }));
         Ok(out)
     }
@@ -879,6 +888,8 @@ mod tests {
         let s0 = cites[0]["score"].as_f64().unwrap();
         let s1 = cites[1]["score"].as_f64().unwrap();
         assert!(s0 >= s1, "cytaty malejąco po score rerankera: {s0} >= {s1}");
+        // A flow branches on the best score, so it travels in the envelope.
+        assert_eq!(out.meta[META_TOP_SCORE].as_f64(), Some(s0));
     }
 
     /// A cited fragment must stay traceable to its file: `path` and `location`
