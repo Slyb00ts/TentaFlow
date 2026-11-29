@@ -27,6 +27,7 @@ import { Router } from '/js/router.js';
 import { setAttr, setText, patchHtml, setClass } from '/js/lib/dom-patch.js';
 import { fmtCount, fmtElapsed, loadErrorKind, consumerLabel } from '/js/modules/tentabus/format.js';
 import { MAIN_TABS, DEFAULT_TAB, DEFAULT_SECTION, TOPIC_SECTIONS, CONSUMER_SECTIONS, parseRoute, routeParams, carriedParams } from '/js/modules/tentabus/routes.js';
+import { intoView } from '/js/modules/tentabus/navigation.js';
 import { shellCounts, instanceNodes, userTopics, userRate, busHealth } from '/js/modules/tentabus/model.js';
 import { laggingReplicas, isLagging, lagSeriesKey } from '/js/modules/tentabus/alerts.js';
 import { drawOverview, pushOverviewSample, CHART_WINDOW_SECS } from '/js/modules/tentabus/overview.js';
@@ -632,10 +633,14 @@ function shellHtml() {
   `;
 }
 
+// A tab picked on the strip or the breadcrumb is a step Back undoes, like a
+// move from a card (owner decision 27.11); repaints still only rewrite.
+const pickTab = intoView((action) => setTab(action.tab), Router);
+
 function wireShell(root) {
   root.querySelector('#tb-tabs')?.addEventListener('change', (e) => {
     const id = e.detail?.value;
-    if (id && TABS.includes(id)) setTab(id);
+    if (id && TABS.includes(id)) pickTab({ kind: 'tab', tab: id });
   });
   const select = root.querySelector('#tb-instance-select');
   select.setOptions(state.shell.instances.map((a) => ({ value: a.addonId, label: a.title })), state.instanceId);
@@ -652,8 +657,7 @@ function wireShell(root) {
     const links = [...crumbs.querySelectorAll('a.tf-breadcrumb-item')];
     const acts = [...crumbs.querySelectorAll('tf-breadcrumb-item')].filter((i) => !i.hasAttribute('current')).map((i) => i.dataset.crumb || '');
     const act = acts[links.indexOf(link)];
-    if (act === 'overview') setTab('overview');
-    else if (act && TABS.includes(act)) setTab(act);
+    if (act && TABS.includes(act)) pickTab({ kind: 'tab', tab: act });
   });
 }
 
@@ -698,6 +702,9 @@ function paintCrumbs() {
 // consumer) through
 // the router's own `replaceParams`: no history entry per click, and the
 // router's notion of the current params stays true for a language repaint.
+// A move INTO another view (a tab picked on the strip or the breadcrumb, a
+// card, an alert or a link) is the exception: `intoView` gives it a single
+// history entry (see navigation.js).
 function syncLocation() {
   if (!state.instanceId) return;
   // An address the reader has just typed or pasted, which the router has not
@@ -2768,6 +2775,11 @@ const schemaContext = {
     }
   },
 };
+
+// Every context's `go` is a move the user made from a card, alert, link or row.
+for (const context of [tabContext, topicsContext, detailContext, replicationContext, consumersContext, consumerContext, unprocessedContext, schemasContext, schemaContext]) {
+  context.go = intoView(context.go, Router);
+}
 
 // After a change made on a pattern's page: the note over the page when the
 // reader is still there (else a toast), and the list and the page asked again.

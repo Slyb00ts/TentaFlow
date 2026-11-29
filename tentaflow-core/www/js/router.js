@@ -44,6 +44,19 @@ function closeStrayOverlays() {
   });
 }
 
+/// Writes the route into the address bar (`replaceState` or `pushState`) and
+/// remembers its parameters as the current ones.
+function writeParams(params, method) {
+  currentParams = params;
+  try {
+    const query = new URLSearchParams(
+      Object.entries(params || {}).filter(([, value]) => value != null && value !== ''),
+    ).toString();
+    const next = `#/${currentId}${query ? `?${query}` : ''}`;
+    if (window.location.hash !== next) window.history[method](null, '', next);
+  } catch { /* a URL we cannot write is not worth failing navigation over */ }
+}
+
 export const Router = {
   register(id, screen) {
     screens.set(id, screen);
@@ -159,14 +172,15 @@ export const Router = {
   },
 
   replaceParams(params) {
-    currentParams = params;
-    try {
-      const query = new URLSearchParams(
-        Object.entries(params || {}).filter(([, value]) => value != null && value !== ''),
-      ).toString();
-      const next = `#/${currentId}${query ? `?${query}` : ''}`;
-      if (window.location.hash !== next) window.history.replaceState(null, '', next);
-    } catch { /* a URL we cannot write is not worth failing navigation over */ }
+    writeParams(params, 'replaceState');
+  },
+
+  /// Like `replaceParams`, but the old address stays one Back press away: for
+  /// a move the user made from one view into another inside a screen. A repaint
+  /// must never call it (one entry per move, not per poll). `pushState` fires no
+  /// hashchange, so the router does not re-mount the screen it is already on.
+  pushParams(params) {
+    writeParams(params, 'pushState');
   },
 
   current() {
