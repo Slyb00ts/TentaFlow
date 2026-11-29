@@ -147,6 +147,7 @@ Manifest **musi mieć przynajmniej jedną** sekcję deploy: `[deploy.docker]`, `
 | `transport` | enum `sidecar-quic` / `direct-http` | tak | Jak TentaFlow rozmawia z kontenerem w runtime. |
 | `download_image` | string | nie | Referencja OCI prebuilt image (Pro feature). |
 | `download_size_mb` | u64 | nie | Rozmiar do pobrania (informacyjnie). |
+| `volumes` | array string | nie | Volumes of the engine's own, each `name:/path/in/the/container`, kept by Docker as `tentaflow-<name>`. A named volume outlives a container and an empty one is filled from the image, so what one container of the engine writes there (a build) is what the next one runs. |
 | `devices` | array string | nie | Device nodes of the host the container is given, as `docker run --device` (a directory gives every node in it). For an engine that drives a card through its kernel driver's own nodes with no vendor container runtime (an AMD card: `/dev/kfd`, `/dev/dri`). A node the host does not have is left out, so one manifest serves a machine with such a card and one without. |
 
 Dokładnie jedno z pól `context_path` albo `compose_path` musi być ustawione.

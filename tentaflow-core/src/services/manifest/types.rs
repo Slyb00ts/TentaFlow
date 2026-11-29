@@ -617,6 +617,12 @@ pub struct DockerDeploy {
     /// container runtime. A node the host does not have is left out.
     #[serde(default)]
     pub devices: Vec<String>,
+    /// Volumes of the engine's own, each `name:/path/in/the/container`. Docker
+    /// keeps a named volume across containers and fills an empty one from the
+    /// image, so what one container of the engine writes there (a build) is
+    /// what the next one runs. The volume is `tentaflow-<name>`.
+    #[serde(default)]
+    pub volumes: Vec<String>,
 }
 
 /// Build-args specyficzne dla jednej architektury GPU (sekcja

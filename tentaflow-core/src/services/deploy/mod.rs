@@ -1758,6 +1758,11 @@ pub(crate) fn resolve_model_repo(
     Some(chosen.repo.clone())
 }
 
+/// Set to `1` in the environment of a service a DEPLOY starts, absent when a
+/// service is started again (a health respawn, a boot, a restart). A launcher
+/// that fetches or builds its engine does it at a deploy alone.
+pub(crate) const DEPLOY_ENV: &str = "TENTAFLOW_DEPLOY";
+
 /// The preset whose model this deploy serves: the selected preset, unless the
 /// deploy names a model of its own, which is then no preset's.
 pub(crate) fn preset_in_use<'a>(

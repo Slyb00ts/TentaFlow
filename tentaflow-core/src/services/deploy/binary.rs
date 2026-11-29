@@ -230,6 +230,9 @@ impl DeployStrategy for BinaryDeploy {
         {
             env.insert("TENTAFLOW_VOICE".to_string(), voice);
         }
+        if self.preserved_port.is_none() {
+            env.insert(super::DEPLOY_ENV.to_string(), "1".to_string());
+        }
         // HF_TOKEN only for engines that actually pull weights from HF.
         if super::engine_uses_hf_model(&self.manifest, &self.user_config) {
             if let Some(token) = self

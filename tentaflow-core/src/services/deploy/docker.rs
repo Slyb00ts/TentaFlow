@@ -78,6 +78,44 @@ fn docker_cfg_devices(manifest: &ServiceManifest) -> &[String] {
         .map_or(&[], |docker| docker.devices.as_slice())
 }
 
+/// The engine's own volumes, as mounts: Docker reads a source with no path
+/// separator as a named volume.
+#[cfg(feature = "docker")]
+fn engine_volumes(manifest: &ServiceManifest) -> DeployResult<Vec<(PathBuf, String, bool)>> {
+    let declared = manifest
+        .deploy
+        .docker
+        .as_ref()
+        .map_or(&[][..], |docker| docker.volumes.as_slice());
+    declared
+        .iter()
+        .map(|volume| {
+            volume
+                .split_once(':')
+                .filter(|(name, path)| {
+                    !name.is_empty()
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                        && path.starts_with('/')
+                })
+                .map(|(name, path)| {
+                    (
+                        PathBuf::from(format!("tentaflow-{name}")),
+                        path.to_string(),
+                        false,
+                    )
+                })
+                .ok_or_else(|| {
+                    DeployError::Docker(format!(
+                        "engine '{}': deploy.docker.volumes entry '{volume}' is not name:/path",
+                        manifest.engine.id
+                    ))
+                })
+        })
+        .collect()
+}
+
 /// The manifest's device nodes this host has: one manifest serves a machine
 /// with an AMD card and one without, and Docker refuses a node that is absent.
 #[cfg(feature = "docker")]
@@ -1672,6 +1710,9 @@ impl DeployStrategy for DockerDeploy {
         {
             env.insert("TENTAFLOW_VOICE".into(), voice);
         }
+        if self.preserved_port.is_none() {
+            env.insert(super::DEPLOY_ENV.into(), "1".into());
+        }
         // An engine that answers no route without a bearer reads it from a
         // file: the host's file is mounted read-only and named in the env.
         let local_bearer = if self.manifest.engine.local_bearer {
@@ -1847,6 +1888,7 @@ impl DeployStrategy for DockerDeploy {
         if let Some((file, _)) = &local_bearer {
             binds.push((file.clone(), CONTAINER_CREDENTIAL_FILE.to_string(), true));
         }
+        binds.extend(engine_volumes(&self.manifest)?);
         // Engine model files live ONCE on the host (`engine_assets_dir`) and are
         // bind-mounted read-only; the image never carries them.
         binds.extend(super::required_assets::container_binds(&self.manifest)?);
@@ -2333,6 +2375,29 @@ impl DeployStrategy for DockerDeploy {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    /// An engine's volume is Docker's named volume under TentaFlow's prefix,
+    /// never a path of the host; an entry that is not `name:/path` is refused.
+    #[cfg(feature = "docker")]
+    #[test]
+    fn an_engine_volume_is_a_named_volume() {
+        let mut manifest = crate::services::manifest::registry()
+            .by_id("tentaforge-rerank")
+            .expect("the manifest is baked in")
+            .clone();
+        assert_eq!(
+            engine_volumes(&manifest).unwrap(),
+            [(
+                PathBuf::from("tentaflow-tentaforge-engine"),
+                "/opt/tentaforge".to_string(),
+                false
+            )]
+        );
+        for refused in ["/a/host/path:/opt/x", "name-with-no-path", "name:relative", ":/opt/x"] {
+            manifest.deploy.docker.as_mut().unwrap().volumes = vec![refused.to_string()];
+            assert!(engine_volumes(&manifest).is_err(), "{refused}");
+        }
+    }
 
     /// A manifest names the nodes of a card its engine drives; a host without
     /// that card must still start the container, and Docker refuses a node

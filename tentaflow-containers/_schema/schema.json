@@ -135,6 +135,11 @@
           "type": "string",
           "description": "GPU passthrough (docker run --gpus). 'all' = every GPU, a number = that many, 'none'/'0' = CPU-only. Absent = all GPUs iff the host has an NVIDIA GPU."
         },
+        "volumes": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*:/.+$" },
+          "description": "Volumes of the engine's own, each name:/path/in/the/container, kept by Docker as tentaflow-<name>."
+        },
         "devices": {
           "type": "array",
           "items": { "type": "string", "pattern": "^/dev/" },

@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # =============================================================================
 # File: llm/native/tentaforge/server — native launcher of the TentaForge engine.
-# Purpose: fetch the engine's newest public source, build `tenta` when that
-#          source moved, and exec `tenta serve` (OpenAI-compatible HTTP).
-#          `server --update` does the fetch and the build alone (the image's
-#          build bakes an engine in with it).
+# Purpose: exec `tenta serve` (OpenAI-compatible HTTP) from the engine a deploy
+#          built. A DEPLOY (TENTAFLOW_DEPLOY=1) fetches the engine's newest
+#          public source and builds `tenta` when that source moved; every later
+#          start (a restart, a boot, a health respawn) runs that build as it is:
+#          no network, no compiler. `server --update` does the fetch and the
+#          build alone (the image's build bakes an engine in with it).
 #          Spawned by BinaryDeploy, and the entrypoint of the engine's image
 #          (llm/docker/tentaforge), with env: PORT, MODEL (an id of the
 #          engine's own model catalogue, or a path), SERVED_MODEL_NAME,
-#          TENTAFLOW_CREDENTIAL_FILE, TENTAFLOW_VOICE (a preset's voice),
+#          TENTAFLOW_DEPLOY, TENTAFLOW_CREDENTIAL_FILE, TENTAFLOW_VOICE (a
+#          preset's voice),
 #          TENTAFORGE_BACKEND, TENTAFORGE_DEVICES, TENTAFORGE_VRAM,
 #          TENTAFORGE_RAM, TENTAFORGE_BIND (the address to listen on, loopback
 #          unless the image says otherwise), HF_TOKEN.
@@ -67,14 +70,27 @@ fi
 : "${MODEL:?MODEL is not set}"
 SERVED_MODEL_NAME="${SERVED_MODEL_NAME:-$MODEL}"
 
-# One update at a time: every TentaForge service of a node shares this source
-# and build, and several start together when the node boots. The lock is the
-# system's own on a file, so a launcher that dies holds nothing.
-case "$(uname -s)" in
-  Linux)  flock "$TENTAFORGE_HOME/update.lock" "$0" --update ;;
-  Darwin) lockf -k "$TENTAFORGE_HOME/update.lock" "$0" --update ;;
-  *)      die "the launcher runs on Linux and macOS" ;;
-esac
+# Only a deploy updates the engine. A container keeps its environment across
+# restarts, so an image names a file of its own (TENTAFORGE_DEPLOY_DONE) that
+# says this container's deploy has updated already.
+deploy_updates() {
+  [[ "${TENTAFLOW_DEPLOY:-}" == "1" ]] || return 1
+  [[ -z "${TENTAFORGE_DEPLOY_DONE:-}" || ! -e "$TENTAFORGE_DEPLOY_DONE" ]]
+}
+
+if deploy_updates || [[ ! -x "$SERVER_BIN" ]]; then
+  # One update at a time: every TentaForge service of a node shares this
+  # source and build. The lock is the system's own on a file, so a launcher
+  # that dies holds nothing.
+  case "$(uname -s)" in
+    Linux)  flock "$TENTAFORGE_HOME/update.lock" "$0" --update ;;
+    Darwin) lockf -k "$TENTAFORGE_HOME/update.lock" "$0" --update ;;
+    *)      die "the launcher runs on Linux and macOS" ;;
+  esac
+  if [[ -n "${TENTAFORGE_DEPLOY_DONE:-}" ]]; then
+    : > "$TENTAFORGE_DEPLOY_DONE"
+  fi
+fi
 log "engine: $("$SERVER_BIN" --version) ($(cat "$BUILT_MARK"))"
 
 # --- Words ---------------------------------------------------------------------

@@ -7,6 +7,10 @@
 //              serves and the network (the launcher builds the engine from its
 //              public repository and the engine fetches a model the machine
 //              does not hold yet).
+//              TENTAFORGE_LIVE_CONFIG may hold a JSON object of deploy
+//              settings for the machine the tests run on, as the wizard
+//              would send them: `{"devices":"2"}` for a native tile,
+//              `{"gpu_select_mode":"specific","gpu_ids":[2]}` for a container.
 // =============================================================================
 
 use std::collections::HashSet;
@@ -132,7 +136,13 @@ impl LiveTile {
             .by_id(engine_id)
             .expect("the manifest is baked in")
             .clone();
-        let config = serde_json::json!({ "model_preset_id": preset_id });
+        let mut config = serde_json::json!({ "model_preset_id": preset_id });
+        if let Some(machine) = std::env::var_os("TENTAFORGE_LIVE_CONFIG") {
+            let machine: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(&machine.to_string_lossy())
+                    .expect("TENTAFORGE_LIVE_CONFIG is a JSON object");
+            config.as_object_mut().unwrap().extend(machine);
+        }
         let job = super::create_deploy_job(method, &manifest, &config, &db, "node-live", None, None)
             .expect("deploy job");
         let outcome = super::deploy(job, method, &manifest, &config, &ports, &db, &cipher, None)
@@ -368,6 +378,98 @@ async fn the_tentaforge_image_reranks_on_the_card() {
         .args(["ubuntu:24.04", "rm", "-rf", "/data/models/tentaforge"])
         .status();
     assert_paris_is_ranked_first("LIVE_DOCKER_RERANK", ranked);
+}
+
+/// A stand-in for a built engine: a home whose `tenta` prints its words and
+/// whose `git` and `cargo` (first on the PATH) record that they were called.
+#[cfg(target_os = "linux")]
+struct BuiltEngine {
+    home: tempfile::TempDir,
+}
+
+#[cfg(target_os = "linux")]
+impl BuiltEngine {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let script = |path: std::path::PathBuf, body: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let called = home.path().join("called");
+        std::fs::create_dir_all(home.path().join("engine/src/.git")).unwrap();
+        std::fs::write(home.path().join("engine/built-commit"), "built\n").unwrap();
+        script(
+            home.path().join("engine/src/runtime/target/release/tenta"),
+            "echo \"SERVED $*\"",
+        );
+        for tool in ["git", "cargo"] {
+            script(
+                home.path().join("bin").join(tool),
+                &format!("echo {tool} >> '{}'\nexit 1", called.display()),
+            );
+        }
+        Self { home }
+    }
+
+    /// Runs the launcher with `env` added; what it printed and the tools it called.
+    fn start(&self, env: &[(&str, &std::path::Path)]) -> (String, String) {
+        let launcher = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tentaflow-containers/llm/native/tentaforge/server");
+        let path = format!(
+            "{}:{}",
+            self.home.path().join("bin").display(),
+            std::env::var("PATH").unwrap()
+        );
+        let mut command = std::process::Command::new(launcher);
+        command
+            .env_remove(super::DEPLOY_ENV)
+            .env_remove("TENTAFORGE_DEPLOY_DONE")
+            .env_remove("TENTAFLOW_CREDENTIAL_FILE")
+            .env("PATH", path)
+            .env("TENTAFORGE_HOME", self.home.path().join("engine"))
+            .env("PORT", "1")
+            .env("MODEL", "a-model");
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        let output = command.output().unwrap();
+        let called = self.home.path().join("called");
+        let tools = std::fs::read_to_string(&called).unwrap_or_default();
+        let _ = std::fs::remove_file(called);
+        (String::from_utf8_lossy(&output.stdout).into_owned(), tools)
+    }
+}
+
+/// **Only a deploy fetches and builds.** A service started again (a restart, a
+/// boot, a health respawn) runs the engine its deploy built and calls neither
+/// git nor the compiler; a deploy asks for the newest source; and a container,
+/// which keeps a deploy's environment for its whole life, asks once.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_launcher_fetches_and_builds_at_a_deploy_alone() {
+    let engine = BuiltEngine::new();
+    let one = std::path::Path::new("1");
+
+    let (served, tools) = engine.start(&[]);
+    assert!(served.contains("SERVED --model a-model=a-model serve"), "{served}");
+    assert_eq!(tools, "", "a restart fetched or built");
+
+    let (served, tools) = engine.start(&[(super::DEPLOY_ENV, one)]);
+    assert!(served.contains("SERVED "), "{served}");
+    assert_eq!(tools, "git\n", "a deploy asks for the newest source");
+
+    let done = engine.home.path().join("deploy-done");
+    let container = [
+        (super::DEPLOY_ENV, one),
+        ("TENTAFORGE_DEPLOY_DONE", done.as_path()),
+    ];
+    let (_, tools) = engine.start(&container);
+    assert_eq!(tools, "git\n", "a container's first start is its deploy");
+    let (served, tools) = engine.start(&container);
+    assert!(served.contains("SERVED "), "{served}");
+    assert_eq!(tools, "", "a container's restart fetched or built");
 }
 
 fn capital_question(model: &str) -> crate::api::openai::types::RerankRequest {

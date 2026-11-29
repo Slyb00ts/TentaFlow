@@ -1695,6 +1695,9 @@ mod services_manifest_build {
         /// Mirror of runtime `DockerDeploy.devices`.
         #[serde(default)]
         pub devices: Vec<String>,
+        /// Mirror of runtime `DockerDeploy.volumes`.
+        #[serde(default)]
+        pub volumes: Vec<String>,
     }
 
     #[derive(Debug, Clone, Serialize, Deserialize, Default)]

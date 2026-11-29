@@ -27,14 +27,16 @@ runtime = "binary"
 binary_path = "llm/native/tentaforge"
 
 # Docker: the image holds the toolchain, the same launcher and the engine built
-# when the image was; the launcher rebuilds what moved at every start. An AMD
-# card is given as its driver's device nodes (a node the host lacks is left
-# out); an NVIDIA card through `--gpus`.
+# when the image was; a deploy rebuilds what moved since, a restart builds
+# nothing. The build is a volume of the engine's own, shared by its five
+# services. An AMD card is given as its driver's device nodes (a node the host
+# lacks is left out); an NVIDIA card through `--gpus`.
 [deploy.docker]
 context_path = "llm/docker/tentaforge"
 platforms = ["linux"]
 transport = "direct-http"
 devices = ["/dev/kfd", "/dev/dri"]
+volumes = ["tentaforge-engine:/opt/tentaforge"]
 
 [[parameter]]
 key = "backend"
