@@ -1,10 +1,9 @@
 // =============================================================================
-// Plik: hub/mod.rs
-// Opis: Modul Hub — rejestr silnikow, wyszukiwanie modeli HuggingFace,
-//       lokalne repozytorium modeli, natywna instalacja silnikow.
+// File: hub/mod.rs
+// Description: The hub module: the engine registry, the Hugging Face model
+//              search and the node's one model store.
 // =============================================================================
 
 pub mod engine_registry;
 pub mod hf_search;
 pub mod model_store;
-pub mod native_installer;

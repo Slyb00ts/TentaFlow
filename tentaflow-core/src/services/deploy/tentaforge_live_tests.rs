@@ -128,15 +128,25 @@ impl Drop for Running {
 
 impl LiveTile {
     async fn deploy(engine_id: &str, preset_id: &str) -> Self {
-        Self::deploy_by(DeployMethod::NativeBinary, engine_id, preset_id, None).await
+        Self::deploy_by(
+            DeployMethod::NativeBinary,
+            engine_id,
+            preset_id,
+            None,
+            serde_json::json!({}),
+        )
+        .await
     }
 
-    /// `models` names the node's models root where the test keeps one itself.
+    /// `models` names the node's models root where the test keeps one itself;
+    /// `settings` are deploy settings the test itself decides, over the
+    /// machine's.
     async fn deploy_by(
         method: DeployMethod,
         engine_id: &str,
         preset_id: &str,
         models: Option<&std::path::Path>,
+        settings: serde_json::Value,
     ) -> Self {
         use crate::services::handles_cache::{BackendHandle, LiveHandlesCache};
 
@@ -177,6 +187,9 @@ impl LiveTile {
                 serde_json::from_str(&machine.to_string_lossy())
                     .expect("TENTAFORGE_LIVE_CONFIG is a JSON object");
             config.as_object_mut().unwrap().extend(machine);
+        }
+        if let serde_json::Value::Object(settings) = settings {
+            config.as_object_mut().unwrap().extend(settings);
         }
         let job = super::create_deploy_job(method, &manifest, &config, &db, "node-live", None, None)
             .expect("deploy job");
@@ -245,7 +258,8 @@ impl LiveTile {
     }
 
     async fn speak(preset_id: &str, language: &str, text: &str) -> Vec<u8> {
-        Self::speak_by(DeployMethod::NativeBinary, preset_id, language, text, None).await
+        let none = serde_json::json!({});
+        Self::speak_by(DeployMethod::NativeBinary, preset_id, language, text, None, none).await
     }
 
     async fn speak_by(
@@ -254,8 +268,9 @@ impl LiveTile {
         language: &str,
         text: &str,
         models: Option<&std::path::Path>,
+        settings: serde_json::Value,
     ) -> Vec<u8> {
-        let tile = Self::deploy_by(method, "tentaforge-tts", preset_id, models).await;
+        let tile = Self::deploy_by(method, "tentaforge-tts", preset_id, models, settings).await;
         let request: crate::api::openai::types::TTSRequest =
             serde_json::from_value(serde_json::json!({
                 "model": tile.model,
@@ -405,6 +420,7 @@ async fn the_tentaforge_image_reranks_on_the_card() {
         "tentaforge-rerank",
         "tentaforge-qwen3-reranker-0-6b-q8",
         None,
+        serde_json::json!({}),
     )
     .await;
     let ranked = tile.client.rerank_request(capital_question(&tile.model)).await;
@@ -445,8 +461,10 @@ async fn a_container_fetches_a_voice_and_the_native_tile_speaks_from_the_same_fi
         "the test's own user is not root"
     );
 
+    // The voice runs on the CPU: its container is given no card.
+    let no_card = serde_json::json!({ "gpu_select_mode": "none" });
     let from_the_container =
-        LiveTile::speak_by(DeployMethod::Docker, PRESET, "pl", polish, root).await;
+        LiveTile::speak_by(DeployMethod::Docker, PRESET, "pl", polish, root, no_card).await;
     assert_eq!(&from_the_container[..4], b"RIFF");
     let fetched = models
         .path()
@@ -479,7 +497,8 @@ async fn a_container_fetches_a_voice_and_the_native_tile_speaks_from_the_same_fi
     );
 
     let from_the_node =
-        LiveTile::speak_by(DeployMethod::NativeBinary, PRESET, "pl", polish, root).await;
+        LiveTile::speak_by(DeployMethod::NativeBinary, PRESET, "pl", polish, root, serde_json::json!({}))
+            .await;
     assert_eq!(&from_the_node[..4], b"RIFF");
     let after_the_node = std::fs::metadata(&fetched).unwrap();
     assert_eq!(
@@ -555,7 +574,6 @@ impl BuiltEngine {
             .env_remove(super::DEPLOY_ENV)
             .env_remove("TENTAFORGE_DEPLOY_DONE")
             .env_remove("TENTAFLOW_CREDENTIAL_FILE")
-            .env_remove("TENTAFORGE_MODELS_ROOT")
             .env_remove("HF_HOME")
             .env_remove("HF_HUB_CACHE")
             .env_remove("HUGGINGFACE_HUB_CACHE")
@@ -621,35 +639,26 @@ fn the_launcher_fetches_and_builds_at_a_deploy_alone() {
     );
 }
 
-/// **The engine's models lie under the node's shared models root**: the root
-/// TentaFlow hands every native engine (`HF_HOME`), and in the image the
-/// directory that root is mounted at. The hub's cache the engine shares with
-/// the node's other engines is the one TentaFlow names natively, and in a
-/// container, which is handed the host's paths, the mounted root. Started by
-/// hand with neither, the engine keeps its own cache.
+/// **The engine's models lie under the node's shared models root**, the one
+/// TentaFlow names for every engine (`HF_HOME`: the host's path natively, the
+/// mounted path in a container), and the hub's cache variables reach the
+/// engine as TentaFlow set them. Started by hand without it, the engine keeps
+/// its own cache.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_launcher_keeps_the_engines_models_under_the_shared_root() {
     let engine = BuiltEngine::new();
     // A node's first engine may come before anything made the root.
     let shared = engine.home.path().join("models");
-    let mounted = engine.home.path().join("mounted");
-    std::fs::create_dir_all(&mounted).unwrap();
 
-    let (served, _) = engine.start(&[("HF_HOME", shared.as_path())]);
-    assert!(served.contains(&format!("CACHE {}\n", shared.display())), "{served}");
-    assert!(served.contains(&format!("HUB none none {}\n", shared.display())), "{served}");
-    assert!(shared.is_dir(), "the launcher makes a models root that is not there yet");
-
-    // A container is handed the host's paths, which it does not hold.
     let (served, _) = engine.start(&[
         ("HF_HOME", shared.as_path()),
         ("HF_HUB_CACHE", shared.as_path()),
         ("HUGGINGFACE_HUB_CACHE", shared.as_path()),
-        ("TENTAFORGE_MODELS_ROOT", mounted.as_path()),
     ]);
-    assert!(served.contains(&format!("CACHE {}\n", mounted.display())), "{served}");
-    assert!(served.contains(&format!("HUB {0} {0} {0}\n", mounted.display())), "{served}");
+    assert!(served.contains(&format!("CACHE {}\n", shared.display())), "{served}");
+    assert!(served.contains(&format!("HUB {0} {0} {0}\n", shared.display())), "{served}");
+    assert!(shared.is_dir(), "the launcher makes a models root that is not there yet");
 
     let (served, _) = engine.start(&[]);
     assert!(served.contains("CACHE none\n"), "{served}");

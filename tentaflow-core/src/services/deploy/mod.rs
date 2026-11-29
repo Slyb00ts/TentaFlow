@@ -993,6 +993,7 @@ pub async fn stop(
             }
             for name in names {
                 let _ = docker.stop_container(&name, None).await;
+                give_models_to_their_owner(&name).await;
                 let _ = docker
                     .remove_container(
                         &name,
@@ -1247,6 +1248,7 @@ pub async fn stop_engine_orphans(engine_id: &str, keep_ports: &[u16]) {
                     }
                 }
                 let _ = docker.stop_container(name, None).await;
+                give_models_to_their_owner(name).await;
                 let _ = docker
                     .remove_container(
                         name,
@@ -3058,16 +3060,34 @@ pub(crate) fn host_os_supported(platforms: &[crate::services::manifest::TargetOs
     platforms.iter().any(|p| *p == host)
 }
 
-/// Optional environment overrides (cache dirs etc).
+/// The cache environment of an engine started on the host: every model it
+/// downloads lands in the node's models root, in the hub's own cache layout.
 pub(crate) fn standard_engine_env() -> HashMap<String, String> {
+    engine_env_over(
+        &crate::paths::hf_home().to_string_lossy(),
+        &crate::paths::torch_home().to_string_lossy(),
+    )
+}
+
+/// The cache environment of an engine in a container: the same models root,
+/// named by the path it is mounted at. A container does not hold the host's
+/// path, and an engine handed it downloads into the container's own layer,
+/// where the model is lost with the container.
+#[cfg_attr(not(feature = "docker"), allow(dead_code))]
+pub(crate) fn container_engine_env() -> HashMap<String, String> {
+    let models = crate::paths::CONTAINER_MODELS_PATH;
+    engine_env_over(models, &format!("{models}/torch"))
+}
+
+fn engine_env_over(models: &str, torch: &str) -> HashMap<String, String> {
     let mut env = HashMap::new();
-    let hf = crate::paths::hf_home();
-    let torch = crate::paths::torch_home();
-    let hf_str = hf.to_string_lossy().to_string();
-    env.insert("HF_HOME".into(), hf_str.clone());
-    env.insert("HUGGINGFACE_HUB_CACHE".into(), hf_str.clone());
-    env.insert("TRANSFORMERS_CACHE".into(), hf_str);
-    env.insert("TORCH_HOME".into(), torch.to_string_lossy().to_string());
+    env.insert("HF_HOME".into(), models.to_string());
+    // The hub's cache is the models root itself, under both names the hub's
+    // tools read (the older one is still the only one some of them know).
+    env.insert("HF_HUB_CACHE".into(), models.to_string());
+    env.insert("HUGGINGFACE_HUB_CACHE".into(), models.to_string());
+    env.insert("TRANSFORMERS_CACHE".into(), models.to_string());
+    env.insert("TORCH_HOME".into(), torch.to_string());
     // VLLM_CACHE_ROOT — shared persistent cache for Triton kernels,
     // torch.compile artifacts and FlashInfer JIT. Set unconditionally
     // (harmless for non-vLLM engines, big win for any vLLM family).
@@ -3084,6 +3104,236 @@ pub(crate) fn standard_engine_env() -> HashMap<String, String> {
     // pakietu hf_transfer w obrazie (ImportError gdy go brak).
     env.insert("HF_HUB_DOWNLOAD_TIMEOUT".into(), "30".into());
     env
+}
+
+/// The words of the one-shot container that hands everything under the models
+/// root to that root's owner: the engine's own image (it is on the node),
+/// root inside, no network, nothing but the root mounted. The owner is read
+/// inside the container, so a daemon that maps users (rootless Docker, Podman,
+/// a remapped namespace), where the node's owner already is the container's
+/// root, changes nothing.
+#[cfg_attr(not(feature = "docker"), allow(dead_code))]
+fn models_owner_command(image: &str, models_root: &std::path::Path) -> Vec<String> {
+    let mounted = crate::paths::CONTAINER_MODELS_PATH;
+    let hand_over = format!(
+        "owner=$(stat -c %u:%g {mounted}) && [ \"${{owner%%:*}}\" != 0 ] \
+         && find {mounted} -xdev ! -user \"${{owner%%:*}}\" -exec chown -h \"$owner\" {{}} +"
+    );
+    [
+        "run",
+        "--rm",
+        "--user",
+        "0",
+        "--network",
+        "none",
+        "--entrypoint",
+        "sh",
+        "--volume",
+        &format!("{}:{mounted}", models_root.display()),
+        image,
+        "-c",
+        &hand_over,
+    ]
+    .map(str::to_string)
+    .to_vec()
+}
+
+/// **What an engine's container wrote into the models root belongs to that
+/// root's owner.** An engine's container runs as root, and the models root is
+/// one directory for every engine of the node: a file root left there could
+/// not be extended by a native engine of the same repository, nor removed by
+/// TentaFlow. Called once the engine is ready (its model is downloaded by
+/// then) and once it has stopped, with the container still there to name its
+/// image. Docker Desktop maps the owner by itself, so this is Linux's.
+#[cfg(feature = "docker")]
+pub(crate) async fn give_models_to_their_owner(container: &str) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let image = tokio::process::Command::new("docker")
+        .args(["inspect", "--format", "{{.Image}}", container])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await;
+    if let Ok(found) = image {
+        let image = String::from_utf8_lossy(&found.stdout).trim().to_string();
+        if found.status.success() && !image.is_empty() {
+            give_models_to_their_owner_by(&image, &crate::paths::models_root()).await;
+        }
+    }
+}
+
+/// The same hand-over by an image of the node, for a container that is gone.
+#[cfg_attr(not(feature = "docker"), allow(dead_code))]
+pub(crate) async fn give_models_to_their_owner_by(image: &str, models_root: &std::path::Path) {
+    if !cfg!(target_os = "linux") || !models_root.is_dir() {
+        return;
+    }
+    match tokio::process::Command::new("docker")
+        .args(models_owner_command(image, models_root))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+    {
+        // Exit 1 is the shell's answer where the owner is the container's
+        // root: nothing to hand over.
+        Ok(done) if done.status.success() || done.stderr.is_empty() => {}
+        Ok(done) => tracing::warn!(
+            image,
+            "the models root was not handed to its owner: {}",
+            String::from_utf8_lossy(&done.stderr).trim()
+        ),
+        Err(e) => tracing::warn!(image, "the models root was not handed to its owner: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod engine_env_tests {
+    use super::*;
+
+    const CACHES: [&str; 4] = [
+        "HF_HOME",
+        "HF_HUB_CACHE",
+        "HUGGINGFACE_HUB_CACHE",
+        "TRANSFORMERS_CACHE",
+    ];
+
+    /// **Every engine keeps its models in one place, on both roads.** On the
+    /// host the hub's cache is the node's models root; in a container it is
+    /// the path that root is mounted at, never the host's path, which the
+    /// container does not hold (an engine handed it downloads into its own
+    /// layer and loses the model with the container).
+    #[test]
+    fn a_container_is_handed_the_models_root_by_its_mounted_path() {
+        let on_the_host = standard_engine_env();
+        let in_a_container = container_engine_env();
+        for name in CACHES {
+            assert_eq!(
+                on_the_host[name], on_the_host["HF_HOME"],
+                "{name} on the host"
+            );
+            assert_eq!(
+                in_a_container[name],
+                crate::paths::CONTAINER_MODELS_PATH,
+                "{name} in a container"
+            );
+        }
+        assert!(
+            std::path::Path::new(&on_the_host["TORCH_HOME"]).starts_with(&on_the_host["HF_HOME"])
+        );
+        assert_eq!(
+            in_a_container["TORCH_HOME"],
+            format!("{}/torch", crate::paths::CONTAINER_MODELS_PATH)
+        );
+        let mut names: Vec<_> = on_the_host.keys().collect();
+        let mut in_the_container: Vec<_> = in_a_container.keys().collect();
+        names.sort();
+        in_the_container.sort();
+        assert_eq!(names, in_the_container, "both roads set the same variables");
+    }
+
+    /// The helper that hands the models root to its owner mounts that root
+    /// and nothing else, runs the engine's own image without a network, and
+    /// reads the owner inside the container.
+    #[test]
+    fn the_models_owner_helper_mounts_the_root_alone_and_reads_the_owner_inside() {
+        let words = models_owner_command("sha256:abc", std::path::Path::new("/srv/models"));
+        let line = words.join(" ");
+        assert!(
+            line.starts_with("run --rm --user 0 --network none --entrypoint sh"),
+            "{line}"
+        );
+        assert!(
+            line.contains("--volume /srv/models:/data/models sha256:abc -c "),
+            "{line}"
+        );
+        assert_eq!(words.iter().filter(|word| *word == "--volume").count(), 1);
+        let script = words.last().unwrap();
+        assert!(
+            script.starts_with("owner=$(stat -c %u:%g /data/models)"),
+            "{script}"
+        );
+        assert!(script.contains("[ \"${owner%%:*}\" != 0 ]"), "{script}");
+        assert!(
+            script.ends_with(
+                "find /data/models -xdev ! -user \"${owner%%:*}\" -exec chown -h \"$owner\" {} +"
+            ),
+            "{script}"
+        );
+    }
+
+    /// A container of a test, removed when the test ends however it ends.
+    #[cfg(target_os = "linux")]
+    struct TestContainer(String);
+
+    #[cfg(target_os = "linux")]
+    impl Drop for TestContainer {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("docker")
+                .args(["rm", "--force", &self.0])
+                .output();
+        }
+    }
+
+    /// **A file an engine's container wrote as root is the owner's once the
+    /// engine is ready**: a native engine of the same repository adds to it
+    /// and TentaFlow removes it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "needs Docker and the ubuntu:24.04 image"]
+    async fn what_a_container_wrote_as_root_is_handed_to_the_owner() {
+        use std::os::unix::fs::MetadataExt;
+        let models = tempfile::tempdir().unwrap();
+        let container = TestContainer(format!("tentaflow-test-owner-{}", std::process::id()));
+        let wrote = "mkdir -p /data/models/models--a--b/blobs /data/models/.locks/models--a--b \\
+            && echo bytes > /data/models/models--a--b/blobs/blob \\
+            && ln -s ../blobs/blob /data/models/models--a--b/link && sleep 300";
+        let started = tokio::process::Command::new("docker")
+            .args(["run", "--detach", "--name", &container.0, "--volume"])
+            .arg(format!("{}:/data/models", models.path().display()))
+            .args(["ubuntu:24.04", "sh", "-c", wrote])
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            started.status.success(),
+            "{}",
+            String::from_utf8_lossy(&started.stderr)
+        );
+        let blob = models.path().join("models--a--b/blobs/blob");
+        for _ in 0..100 {
+            if blob.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let me = std::fs::metadata(models.path()).unwrap().uid();
+        let before = std::fs::metadata(&blob).map(|meta| meta.uid());
+
+        give_models_to_their_owner_by("ubuntu:24.04", models.path()).await;
+
+        assert_ne!(before.unwrap(), me, "the container wrote as another user");
+        for path in [
+            "models--a--b",
+            "models--a--b/blobs/blob",
+            ".locks/models--a--b",
+        ] {
+            assert_eq!(
+                std::fs::metadata(models.path().join(path)).unwrap().uid(),
+                me,
+                "{path}"
+            );
+        }
+        assert_eq!(
+            std::fs::symlink_metadata(models.path().join("models--a--b/link"))
+                .unwrap()
+                .uid(),
+            me,
+            "a link is the owner's too"
+        );
+        std::fs::write(models.path().join("models--a--b/blobs/another"), b"x")
+            .expect("the owner adds to what the container left");
+    }
 }
 
 pub(crate) fn strip_gpu_memory_utilization(raw: &str) -> String {

@@ -189,7 +189,7 @@ impl EmbeddedDeploy {
             if let Some(s) = &self.log_sink {
                 s.phase("download-model", &format!("[documents] downloading {repo}"));
             }
-            let store = crate::hub::model_store::ModelStore::default_for_platform();
+            let store = crate::hub::model_store::ModelStore::shared();
             let (progress_tx, mut progress_rx) =
                 tokio::sync::mpsc::channel::<crate::hub::model_store::DownloadProgress>(128);
             let progress_sink = self.log_sink.clone();
@@ -520,7 +520,7 @@ impl EmbeddedDeploy {
                     &format!("[embeddings] downloading {repo}"),
                 );
             }
-            let store = crate::hub::model_store::ModelStore::default_for_platform();
+            let store = crate::hub::model_store::ModelStore::shared();
             let (progress_tx, mut progress_rx) =
                 tokio::sync::mpsc::channel::<crate::hub::model_store::DownloadProgress>(128);
             let progress_sink = self.log_sink.clone();
@@ -779,7 +779,7 @@ impl EmbeddedDeploy {
                         &format!("[model] downloading {}", selection.repo),
                     );
                 }
-                let store = crate::hub::model_store::ModelStore::default_for_platform();
+                let store = crate::hub::model_store::ModelStore::shared();
                 let (progress_tx, mut progress_rx) =
                     tokio::sync::mpsc::channel::<crate::hub::model_store::DownloadProgress>(128);
                 let progress_sink = self.log_sink.clone();

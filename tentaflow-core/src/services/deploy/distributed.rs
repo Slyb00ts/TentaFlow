@@ -953,6 +953,7 @@ async fn download_model_via_container(
                         remove_download_container(deployment_cluster_id).await;
                         let _ = child.start_kill();
                         let _ = child.wait().await;
+                        super::give_models_to_their_owner_by(&image, &models_host).await;
                         for d in drains {
                             let _ = d.await;
                         }
@@ -966,6 +967,7 @@ async fn download_model_via_container(
                     remove_download_container(deployment_cluster_id).await;
                     let _ = child.start_kill();
                     let _ = child.wait().await;
+                    super::give_models_to_their_owner_by(&image, &models_host).await;
                     for d in drains {
                         let _ = d.await;
                     }
@@ -979,6 +981,9 @@ async fn download_model_via_container(
     for d in drains {
         let _ = d.await;
     }
+    // The download ran as the container's root: what it left in the models
+    // root is handed to that root's owner, whatever the download's end.
+    super::give_models_to_their_owner_by(&image, &models_host).await;
     if status.success() {
         tracing::info!(model = %model_repo, "P0: pobieranie modelu zakonczone");
         Ok(())

@@ -12,10 +12,12 @@
 //     data/
 //       tentaflow.db                      <- sqlite database
 //     models/                             <- SHARED between Docker AND native
-//       hub/                              <- HF cache layout (auto-created)
-//         models--speakleash--Bielik-11B-v2.6/...
+//       models--speakleash--Bielik-11B-v2.6/   <- the HF hub cache layout,
+//         blobs/  snapshots/  refs/            at the root itself: the ONE
+//                                              scheme every engine keeps a
+//                                              Hugging Face file in, whatever
+//                                              its format
 //       torch/                            <- TORCH_HOME subdir
-//       <anything.gguf>                   <- user-dropped files live flat
 //     cache/
 //       bundle-templates/<engine>/<hash>/venv
 //       bundle-instances/<engine>/<name>/venv
@@ -689,8 +691,10 @@ pub fn models_root() -> PathBuf {
     category_dir(StorageCategory::Models)
 }
 
-/// Value for HF_HOME, HUGGINGFACE_HUB_CACHE, TRANSFORMERS_CACHE. HF creates
-/// `hub/models--*/` underneath automatically — no manual subdir juggling.
+/// Value for HF_HOME, HUGGINGFACE_HUB_CACHE, TRANSFORMERS_CACHE. The hub's
+/// cache is this directory itself (`<root>/models--<org>--<name>/`), because
+/// `HUGGINGFACE_HUB_CACHE` names it; a tool that reads `HF_HOME` alone looks
+/// under `<root>/hub/`.
 pub fn hf_home() -> PathBuf {
     models_root()
 }

@@ -15,11 +15,13 @@
 #          TENTAFORGE_BACKEND, TENTAFORGE_DEVICES, TENTAFORGE_VRAM,
 #          TENTAFORGE_RAM, TENTAFORGE_BIND (the address to listen on, loopback
 #          unless the image says otherwise), HF_TOKEN, and the node's shared
-#          models root: HF_HOME from TentaFlow, TENTAFORGE_MODELS_ROOT in the
-#          image (where that root is mounted).
+#          models root, HF_HOME: TentaFlow names it for every engine, by the
+#          host's path natively and by the path it is mounted at in a container.
 #          The engine fetches every model, drafter and voice it serves by
-#          itself, into <models root>/tentaforge: one copy for every TentaForge
-#          service of the node, started natively or in a container. A container
+#          itself. Every file of a Hugging Face repository lies in the hub's
+#          own cache layout at that root, the one place every engine of the
+#          node reads; <models root>/tentaforge holds what the engine converted
+#          for itself and its names for those files. A container
 #          starts as root, so the engine is run there as the owner of the models
 #          root: what it fetches a native engine reads and the node's owner
 #          removes.
@@ -106,7 +108,7 @@ fi
 log "engine: $("$SERVER_BIN" --version) ($(cat "$BUILT_MARK"))"
 
 # --- Models and the engine's user ----------------------------------------------
-MODELS_ROOT="${TENTAFORGE_MODELS_ROOT:-${HF_HOME:-}}"
+MODELS_ROOT="${HF_HOME:-}"
 RUN_AS=()
 if [[ -n "$MODELS_ROOT" ]]; then
   mkdir -p "$MODELS_ROOT"
@@ -133,13 +135,6 @@ if [[ -n "$MODELS_ROOT" ]]; then
   fi
   # The engine's caches follow the system's cache directory.
   export XDG_CACHE_HOME="$MODELS_ROOT"
-  # The engine takes a file another engine fetched into the hub's cache and
-  # leaves its own there. A native engine is handed that cache by TentaFlow; a
-  # container is handed the host's paths, which it does not hold, so there the
-  # hub's cache is the mounted models root, as it is on the host.
-  if [[ -n "${TENTAFORGE_MODELS_ROOT:-}" ]]; then
-    export HF_HOME="$MODELS_ROOT" HF_HUB_CACHE="$MODELS_ROOT" HUGGINGFACE_HUB_CACHE="$MODELS_ROOT"
-  fi
   log "models: $MODELS_ROOT/tentaforge"
 fi
 

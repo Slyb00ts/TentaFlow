@@ -2420,6 +2420,7 @@ fn spawn_engine(
     let _ = std::fs::create_dir_all(&artifacts);
     for (k, v) in [
         ("HF_HOME", hf.clone().into_os_string()),
+        ("HF_HUB_CACHE", hf.clone().into_os_string()),
         ("HUGGINGFACE_HUB_CACHE", hf.clone().into_os_string()),
         ("TRANSFORMERS_CACHE", hf.clone().into_os_string()),
         ("TORCH_HOME", torch.clone().into_os_string()),

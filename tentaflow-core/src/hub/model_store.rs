@@ -1,32 +1,38 @@
 // =============================================================================
-// Plik: hub/model_store.rs
-// Opis: Centralny magazyn modeli — wspoldzielony katalog z organizacja
-//       HuggingFace ({org}/{model_name}/). Wiele silnikow moze uzywac
-//       tych samych plikow. Obsluga pobierania z HF z raportem postepu.
+// File: hub/model_store.rs
+// Description: The node's one model store. Every file TentaFlow downloads
+//              from a Hugging Face repository lands in the hub's own cache
+//              layout at the models root:
+//                <root>/models--<org>--<name>/blobs/<etag>
+//                <root>/models--<org>--<name>/snapshots/<commit>/<path>  (a link)
+//                <root>/models--<org>--<name>/refs/main
+//              the same layout, in the same directory, the engines that fetch
+//              for themselves write (vLLM, transformers, TentaForge). A file
+//              is therefore held once on a node whatever its format (GGUF,
+//              safetensors, ONNX) and whichever engine or deploy road asked
+//              for it. An engine that loads from a path is handed the path of
+//              the file, or of the directory, inside a snapshot.
 // =============================================================================
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
-/// Centralny magazyn modeli
+const HUB: &str = "https://huggingface.co";
+const USER_AGENT: &str = "TentaFlow-AI/1.0";
+
+/// The hub cache of the node.
 #[derive(Debug, Clone)]
 pub struct ModelStore {
+    /// The hub cache directory: a repository lies at
+    /// `<base_dir>/models--<org>--<name>/`.
     pub base_dir: PathBuf,
+    endpoint: String,
 }
 
-/// Informacja o lokalnie pobranym modelu
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LocalModel {
-    pub model_id: String,
-    pub format: String,
-    pub size_bytes: u64,
-    pub path: PathBuf,
-    pub downloaded_at: String,
-}
-
-/// Postep pobierania modelu
+/// Progress of one file of a download.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DownloadProgress {
     pub model_id: String,
@@ -36,124 +42,80 @@ pub struct DownloadProgress {
     pub percent: f32,
 }
 
+/// Which files of a repository a caller needs.
 #[derive(Debug, Clone)]
 pub enum ModelDownloadSelection {
+    /// Every weight, configuration and tokenizer file, in every directory of
+    /// the repository. The answer is the snapshot directory.
     All,
+    /// Exactly these repository paths, of any kind. The answer is the
+    /// snapshot directory.
+    Files(Vec<String>),
+    /// One GGUF file by its repository path. The answer is that file.
     ExactFile(String),
+    /// The GGUF file whose name carries this quantization (every part of it
+    /// where the file is split). The answer is the file, its first part.
     GgufQuantization(String),
 }
 
+/// What the hub says a revision of a repository holds.
+#[derive(Deserialize)]
+struct Revision {
+    sha: String,
+    #[serde(default)]
+    siblings: Vec<Sibling>,
+}
+
+#[derive(Deserialize)]
+struct Sibling {
+    rfilename: String,
+    size: Option<u64>,
+    #[serde(rename = "blobId")]
+    blob_id: Option<String>,
+    lfs: Option<LargeFile>,
+}
+
+#[derive(Deserialize)]
+struct LargeFile {
+    sha256: String,
+}
+
+impl Sibling {
+    /// The name the hub's cache keeps this file's bytes under: the SHA-256 of
+    /// a large file, the git blob id of a small one (the hub's etag of each).
+    fn blob_name(&self) -> Option<&str> {
+        self.lfs
+            .as_ref()
+            .map(|large| large.sha256.as_str())
+            .or(self.blob_id.as_deref())
+            .filter(|name| is_hex(name))
+    }
+}
+
 impl ModelStore {
-    /// Tworzy magazyn z domyslnym katalogiem per platforma
-    pub fn default_for_platform() -> Self {
-        let base = default_model_dir();
-        Self { base_dir: base }
+    /// The store every engine of this node shares: the models root.
+    pub fn shared() -> Self {
+        Self::new(crate::paths::models_root())
     }
 
-    /// Tworzy magazyn z podanym katalogiem bazowym
+    /// A store over the given hub cache directory.
     pub fn new(base_dir: PathBuf) -> Self {
-        Self { base_dir }
+        let endpoint = std::env::var("HF_ENDPOINT")
+            .ok()
+            .map(|value| value.trim().trim_end_matches('/').to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| HUB.to_string());
+        Self { base_dir, endpoint }
     }
 
-    /// Sciezka do katalogu modelu: {base}/huggingface/{org}/{model_name}/
-    pub fn model_dir(&self, model_id: &str) -> PathBuf {
-        let parts: Vec<&str> = model_id.splitn(2, '/').collect();
-        if parts.len() == 2 {
-            self.base_dir
-                .join("huggingface")
-                .join(parts[0])
-                .join(parts[1])
-        } else {
-            self.base_dir.join("huggingface").join(model_id)
-        }
+    /// `<base_dir>/models--<org>--<name>`, the hub's directory of a repository.
+    pub fn repo_dir(&self, model_id: &str) -> PathBuf {
+        self.base_dir
+            .join(format!("models--{}", model_id.replace('/', "--")))
     }
 
-    /// Sciezka do katalogu modeli Ollama
-    pub fn ollama_dir(&self) -> PathBuf {
-        self.base_dir.join("ollama")
-    }
-
-    /// Sprawdza czy model jest juz pobrany (kompletnie).
-    /// Uzywa pliku markera `.download_complete` ktory jest tworzony
-    /// dopiero po pomyslnym pobraniu wszystkich plikow.
-    pub fn is_downloaded(&self, model_id: &str, _format: &str) -> bool {
-        let dir = self.model_dir(model_id);
-        dir.join(".download_complete").exists()
-    }
-
-    /// Lista pobranych modeli
-    pub fn list_models(&self) -> Vec<LocalModel> {
-        let mut models = Vec::new();
-        let hf_dir = self.base_dir.join("huggingface");
-
-        if !hf_dir.exists() {
-            return models;
-        }
-
-        // Iteruj po org/model
-        if let Ok(orgs) = std::fs::read_dir(&hf_dir) {
-            for org_entry in orgs.flatten() {
-                if !org_entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                    continue;
-                }
-                let org_name = org_entry.file_name().to_string_lossy().to_string();
-
-                if let Ok(model_dirs) = std::fs::read_dir(org_entry.path()) {
-                    for model_entry in model_dirs.flatten() {
-                        if !model_entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                            continue;
-                        }
-                        let model_name = model_entry.file_name().to_string_lossy().to_string();
-                        let model_id = format!("{}/{}", org_name, model_name);
-                        let model_path = model_entry.path();
-
-                        let format = detect_format(&model_path);
-                        let size = dir_size(&model_path);
-                        let downloaded_at = model_entry
-                            .metadata()
-                            .ok()
-                            .and_then(|m| m.modified().ok())
-                            .map(|t| {
-                                let dt: chrono::DateTime<chrono::Utc> = t.into();
-                                dt.format("%Y-%m-%dT%H:%M:%SZ").to_string()
-                            })
-                            .unwrap_or_default();
-
-                        models.push(LocalModel {
-                            model_id,
-                            format,
-                            size_bytes: size,
-                            path: model_path,
-                            downloaded_at,
-                        });
-                    }
-                }
-            }
-        }
-
-        models
-    }
-
-    /// Usuwa pobrany model (z walidacja path traversal)
-    pub fn delete_model(&self, model_id: &str) -> Result<(), String> {
-        // VULN-019: Walidacja path traversal
-        if model_id.contains("..") || model_id.starts_with('/') || model_id.starts_with('\\') {
-            return Err("Path traversal wykryty".to_string());
-        }
-        let dir = self.model_dir(model_id);
-        if dir.exists() {
-            let canonical = dir.canonicalize().map_err(|e| format!("{}", e))?;
-            if !canonical.starts_with(&self.base_dir) {
-                return Err("Sciezka poza dozwolonym katalogiem".to_string());
-            }
-            std::fs::remove_dir_all(&dir)
-                .map_err(|e| format!("Blad usuwania modelu {}: {}", model_id, e))?;
-            info!(model_id = %model_id, "Model usuniety z magazynu");
-        }
-        Ok(())
-    }
-
-    /// Pobiera model z HuggingFace Hub
+    /// Downloads every supported file of a repository; the answer is its
+    /// snapshot directory.
     pub async fn download_model(
         &self,
         model_id: &str,
@@ -164,6 +126,11 @@ impl ModelStore {
             .await
     }
 
+    /// Brings the selected files of a repository's `main` into the hub cache
+    /// and answers where they are: a file for a GGUF selection, the snapshot
+    /// directory otherwise. A file the cache holds already (whoever fetched
+    /// it) is not downloaded again; a large file is checked against the
+    /// SHA-256 the hub names before it takes its place.
     pub async fn download_model_selection(
         &self,
         model_id: &str,
@@ -171,219 +138,439 @@ impl ModelStore {
         progress_tx: mpsc::Sender<DownloadProgress>,
         selection: ModelDownloadSelection,
     ) -> Result<PathBuf, String> {
-        let model_dir = self.model_dir(model_id);
-        std::fs::create_dir_all(&model_dir)
-            .map_err(|e| format!("Blad tworzenia katalogu: {}", e))?;
-
-        // Klient do API (krotkie requesty — timeout 30s wystarczy)
+        if !valid_hf_relative_path(model_id) {
+            return Err(format!("invalid model repository '{model_id}'"));
+        }
+        // Short requests to the API: a 30 s timeout is enough.
         let api_client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
             .build()
-            .map_err(|e| format!("HTTP client error: {}", e))?;
-
-        // Klient do pobierania plikow — BEZ globalnego timeoutu (pliki moga miec wiele GB),
-        // tylko connect_timeout zeby nie wisiec na zerwanych polaczeniach
-        let dl_client = reqwest::Client::builder()
+            .map_err(|e| format!("HTTP client error: {e}"))?;
+        // Files may be many GB: no overall timeout, only a connect timeout so
+        // a dead connection does not hang the deploy.
+        let download_client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(30))
             .build()
-            .map_err(|e| format!("Download client error: {}", e))?;
+            .map_err(|e| format!("Download client error: {e}"))?;
 
-        // Lista plikow z HF API
-        let url = format!("https://huggingface.co/api/models/{}/tree/main", model_id);
-
-        let mut req = api_client
-            .get(&url)
-            .header("User-Agent", "TentaFlow-AI/1.0");
+        let url = format!(
+            "{}/api/models/{}/revision/main?blobs=true",
+            self.endpoint, model_id
+        );
+        let mut request = api_client.get(&url).header("User-Agent", USER_AGENT);
         if let Some(token) = hf_token {
-            req = req.header("Authorization", format!("Bearer {}", token));
+            request = request.header("Authorization", format!("Bearer {token}"));
         }
-
-        let resp = req
+        let response = request
             .send()
             .await
-            .map_err(|e| format!("HF tree request failed: {}", e))?;
-
-        if !resp.status().is_success() {
-            return Err(format!("HF API returned {}", resp.status()));
+            .map_err(|e| format!("HF revision request failed: {e}"))?;
+        if !response.status().is_success() {
+            return Err(format!("HF API returned {}", response.status()));
         }
-
-        #[derive(Deserialize)]
-        struct HfTreeEntry {
-            #[serde(rename = "rfilename", alias = "path")]
-            path: Option<String>,
-            size: Option<u64>,
-            #[serde(rename = "type")]
-            entry_type: Option<String>,
-        }
-
-        let entries: Vec<HfTreeEntry> = resp
+        let revision: Revision = response
             .json()
             .await
-            .map_err(|e| format!("HF tree parse error: {}", e))?;
+            .map_err(|e| format!("HF revision parse error: {e}"))?;
+        if revision.sha.len() != 40 || !is_hex(&revision.sha) {
+            return Err(format!("HF API named no commit for {model_id}"));
+        }
 
-        // Filtruj pliki do pobrania (pomijamy duze pliki niepotrzebne)
-        let mut downloadable: Vec<_> = entries
+        let mut chosen: Vec<&Sibling> = revision
+            .siblings
             .iter()
-            .filter(|e| {
-                let etype = e.entry_type.as_deref().unwrap_or("file");
-                if etype != "file" {
-                    return false;
-                }
-                let path = e.path.as_deref().unwrap_or("");
-                selected_hf_path(path, &selection)
-            })
+            .filter(|sibling| selected_hf_path(&sibling.rfilename, &selection))
             .collect();
-
-        if downloadable.is_empty() {
-            return Err(match &selection {
-                ModelDownloadSelection::All => "HF repo has no supported model files".to_string(),
-                ModelDownloadSelection::ExactFile(file) => {
-                    format!("HF repo does not contain selected file '{}'", file)
-                }
-                ModelDownloadSelection::GgufQuantization(quant) => {
-                    format!("HF repo has no GGUF file matching quantization '{}'", quant)
-                }
-            });
+        if let ModelDownloadSelection::GgufQuantization(_) = &selection {
+            chosen.sort_by(|a, b| a.rfilename.cmp(&b.rfilename));
+            if let Some(first) = chosen.first().map(|sibling| sibling.rfilename.clone()) {
+                chosen.retain(|sibling| same_gguf(&first, &sibling.rfilename));
+            }
         }
-
-        if matches!(selection, ModelDownloadSelection::GgufQuantization(_)) {
-            downloadable.sort_by_key(|entry| entry.path.as_deref().unwrap_or_default());
-            downloadable.truncate(1);
-        }
-
-        let selected_file_path = match &selection {
-            ModelDownloadSelection::All => None,
-            _ => downloadable
-                .first()
-                .and_then(|entry| entry.path.as_deref())
-                .map(|path| model_dir.join(path)),
+        let missing = match &selection {
+            ModelDownloadSelection::Files(files) => files
+                .iter()
+                .find(|file| !chosen.iter().any(|sibling| &sibling.rfilename == *file))
+                .map(|file| format!("HF repo does not contain selected file '{file}'")),
+            ModelDownloadSelection::All if chosen.is_empty() => {
+                Some("HF repo has no supported model files".to_string())
+            }
+            ModelDownloadSelection::ExactFile(file) if chosen.is_empty() => {
+                Some(format!("HF repo does not contain selected file '{file}'"))
+            }
+            ModelDownloadSelection::GgufQuantization(quant) if chosen.is_empty() => Some(format!(
+                "HF repo has no GGUF file matching quantization '{quant}'"
+            )),
+            _ => None,
         };
-
-        for entry in &downloadable {
-            let file_name = entry.path.as_deref().unwrap_or("unknown");
-            let file_size = entry.size.unwrap_or(0);
-
-            let file_url = format!(
-                "https://huggingface.co/{}/resolve/main/{}",
-                model_id, file_name
-            );
-
-            let file_path = model_dir.join(file_name);
-
-            // Stworz podkatalogi jesli potrzeba
-            if let Some(parent) = file_path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-
-            // Sprawdz czy plik juz czesciowo/calkowicie pobrany
-            let existing_size = file_path.metadata().map(|m| m.len()).unwrap_or(0);
-
-            // Plik kompletny — pomijamy
-            if existing_size == file_size && file_size > 0 {
-                debug!(file = %file_name, "Plik juz pobrany, pomijam");
-                continue;
-            }
-
-            // Wznawianie pobierania (resume) jesli plik czesciowo pobrany
-            let resume_from = if existing_size > 0 && existing_size < file_size {
-                info!(file = %file_name, existing = existing_size, total = file_size, "Wznawianie pobierania");
-                existing_size
-            } else {
-                0
-            };
-
-            info!(file = %file_name, size = file_size, resume_from = resume_from, "Pobieranie pliku modelu");
-
-            let mut dl_req = dl_client
-                .get(&file_url)
-                .header("User-Agent", "TentaFlow-AI/1.0");
-            if let Some(token) = hf_token {
-                dl_req = dl_req.header("Authorization", format!("Bearer {}", token));
-            }
-            if resume_from > 0 {
-                dl_req = dl_req.header("Range", format!("bytes={}-", resume_from));
-            }
-
-            let dl_resp = dl_req
-                .send()
-                .await
-                .map_err(|e| format!("Download failed for {}: {}", file_name, e))?;
-
-            let status = dl_resp.status();
-            if !status.is_success() && status != reqwest::StatusCode::PARTIAL_CONTENT {
-                warn!(file = %file_name, status = %status, "Pomijam plik — blad HTTP");
-                continue;
-            }
-
-            let total = if resume_from > 0 {
-                file_size // Calkowity rozmiar pliku
-            } else {
-                dl_resp.content_length().unwrap_or(file_size)
-            };
-
-            // Otwieraj w trybie append jesli wznawiamy, inaczej tworz nowy
-            let mut file = if resume_from > 0 {
-                tokio::fs::OpenOptions::new()
-                    .append(true)
-                    .open(&file_path)
-                    .await
-                    .map_err(|e| format!("Cannot open {} for append: {}", file_name, e))?
-            } else {
-                tokio::fs::File::create(&file_path)
-                    .await
-                    .map_err(|e| format!("Cannot create {}: {}", file_name, e))?
-            };
-
-            let mut stream = dl_resp.bytes_stream();
-            let mut downloaded: u64 = resume_from;
-            let mut last_report: u64 = 0;
-
-            use futures::StreamExt;
-            use tokio::io::AsyncWriteExt;
-
-            while let Some(chunk_result) = stream.next().await {
-                let chunk = chunk_result
-                    .map_err(|e: reqwest::Error| format!("Download stream error: {}", e))?;
-                file.write_all(&chunk)
-                    .await
-                    .map_err(|e| format!("Write error: {}", e))?;
-                downloaded += chunk.len() as u64;
-
-                // Raportuj co 1 MB
-                if downloaded - last_report >= 1_048_576 || downloaded == total {
-                    last_report = downloaded;
-                    let pct = if total > 0 {
-                        (downloaded as f32 / total as f32) * 100.0
-                    } else {
-                        0.0
-                    };
-                    let _ = progress_tx
-                        .send(DownloadProgress {
-                            model_id: model_id.to_string(),
-                            file_name: file_name.to_string(),
-                            bytes_downloaded: downloaded,
-                            bytes_total: total,
-                            percent: pct,
-                        })
-                        .await;
-                }
-            }
-
-            file.flush()
-                .await
-                .map_err(|e| format!("Flush error: {}", e))?;
+        if let Some(missing) = missing {
+            return Err(missing);
         }
 
-        if matches!(selection, ModelDownloadSelection::All) {
-            // Zapisz marker kompletnego pobrania — is_downloaded() sprawdza ten plik
-            let marker_path = model_dir.join(".download_complete");
-            let _ =
-                tokio::fs::write(&marker_path, chrono::Utc::now().to_rfc3339().as_bytes()).await;
+        let repo_dir = self.repo_dir(model_id);
+        let blobs = repo_dir.join("blobs");
+        std::fs::create_dir_all(&blobs)
+            .map_err(|e| format!("Cannot create {}: {e}", blobs.display()))?;
+        for sibling in &chosen {
+            let blob_name = sibling
+                .blob_name()
+                .ok_or_else(|| format!("HF API named no blob for {}", sibling.rfilename))?;
+            let blob = blobs.join(blob_name);
+            // One writer a blob: another deploy of this process, another
+            // TentaFlow, or an engine's own hub library waits here.
+            let _held = lock_blob(&self.base_dir, model_id, blob_name).await;
+            if blob.is_file() {
+                debug!(file = %sibling.rfilename, "already in the hub cache");
+            } else {
+                let file_url = self.resolve_url(model_id, &revision.sha, &sibling.rfilename)?;
+                fetch_blob(
+                    &download_client,
+                    file_url,
+                    hf_token,
+                    model_id,
+                    sibling,
+                    &blob,
+                    &progress_tx,
+                )
+                .await?;
+            }
+            link_snapshot(&repo_dir, &revision.sha, &sibling.rfilename, blob_name)
+                .map_err(|e| format!("Cannot link {}: {e}", sibling.rfilename))?;
         }
+        let refs = repo_dir.join("refs");
+        std::fs::create_dir_all(&refs)
+            .and_then(|()| std::fs::write(refs.join("main"), &revision.sha))
+            .map_err(|e| format!("Cannot write {}: {e}", refs.display()))?;
 
-        info!(model_id = %model_id, path = %model_dir.display(), "Model pobrany");
-        Ok(selected_file_path.unwrap_or(model_dir))
+        let snapshot = repo_dir.join("snapshots").join(&revision.sha);
+        info!(model_id = %model_id, path = %snapshot.display(), "model in the hub cache");
+        Ok(match &selection {
+            ModelDownloadSelection::All | ModelDownloadSelection::Files(_) => snapshot,
+            ModelDownloadSelection::ExactFile(_) | ModelDownloadSelection::GgufQuantization(_) => {
+                snapshot.join(&chosen[0].rfilename)
+            }
+        })
     }
+}
+
+impl ModelStore {
+    /// `<endpoint>/<org>/<name>/resolve/<commit>/<path>`, each part of the
+    /// path a segment of its own: a `#`, `?` or `%` in a file's name is the
+    /// name, never the URL's.
+    fn resolve_url(
+        &self,
+        model_id: &str,
+        commit: &str,
+        path: &str,
+    ) -> Result<reqwest::Url, String> {
+        let mut url = reqwest::Url::parse(&self.endpoint)
+            .map_err(|e| format!("invalid hub endpoint {}: {e}", self.endpoint))?;
+        url.path_segments_mut()
+            .map_err(|()| format!("invalid hub endpoint {}", self.endpoint))?
+            .pop_if_empty()
+            .extend(model_id.split('/'))
+            .push("resolve")
+            .push(commit)
+            .extend(path.split('/'));
+        Ok(url)
+    }
+}
+
+/// The lock of one blob, held until dropped: this process's own turn, and on
+/// a system with `flock` the hub's lock file
+/// (`.locks/models--<org>--<name>/<etag>.lock`), which the hub's own library
+/// takes for the same blob.
+struct BlobLock {
+    _turn: tokio::sync::OwnedMutexGuard<()>,
+    _file: Option<std::fs::File>,
+}
+
+/// Waits for a blob's lock. The wait is a poll, so a deploy that is dropped
+/// while another process downloads the blob leaves nothing waiting behind it.
+/// A lock file that cannot be opened (its directory is still an engine
+/// container's root's) leaves this process's own turn alone: the download
+/// says what it cannot write.
+async fn lock_blob(base_dir: &Path, model_id: &str, blob_name: &str) -> BlobLock {
+    static TURNS: std::sync::Mutex<
+        Option<std::collections::HashMap<PathBuf, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    > = std::sync::Mutex::new(None);
+    let path = base_dir
+        .join(".locks")
+        .join(format!("models--{}", model_id.replace('/', "--")))
+        .join(format!("{blob_name}.lock"));
+    let turn = TURNS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_or_insert_with(Default::default)
+        .entry(path.clone())
+        .or_default()
+        .clone();
+    let turn = turn.lock_owned().await;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        // A lock file an engine's container left as its root is locked as it
+        // is.
+        .or_else(|_| std::fs::File::open(&path));
+    let file = match file {
+        Ok(file) => {
+            while !try_lock_exclusive(&file) {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            Some(file)
+        }
+        Err(e) => {
+            warn!(lock = %path.display(), "no hub lock for the blob: {e}");
+            None
+        }
+    };
+    BlobLock {
+        _turn: turn,
+        _file: file,
+    }
+}
+
+/// Takes the lock the hub's library takes with `flock`, where it is free;
+/// closing the file gives it back. A file system without `flock` has no lock
+/// to wait for.
+#[cfg(unix)]
+fn try_lock_exclusive(file: &std::fs::File) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `flock` on a descriptor this function borrows for the call.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return true;
+    }
+    let refused = std::io::Error::last_os_error();
+    !matches!(
+        refused.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+    )
+}
+
+/// A system without `flock` has this process's own turn alone.
+#[cfg(not(unix))]
+fn try_lock_exclusive(_file: &std::fs::File) -> bool {
+    true
+}
+
+/// Downloads one file to `<blob>.incomplete`, resuming what an interrupted
+/// download left, and gives it the blob's name once its length (and, for a
+/// large file, its SHA-256) is what the hub named.
+async fn fetch_blob(
+    client: &reqwest::Client,
+    url: reqwest::Url,
+    hf_token: Option<&str>,
+    model_id: &str,
+    sibling: &Sibling,
+    blob: &Path,
+    progress_tx: &mpsc::Sender<DownloadProgress>,
+) -> Result<(), String> {
+    use futures::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    let file_name = sibling.rfilename.as_str();
+    let mut partial = blob.as_os_str().to_owned();
+    partial.push(".incomplete");
+    let partial = PathBuf::from(partial);
+    let mut have = partial.metadata().map(|meta| meta.len()).unwrap_or(0);
+    if sibling.size.is_some_and(|size| have > size) {
+        have = 0;
+    }
+
+    if sibling.size != Some(have) || have == 0 {
+        info!(file = %file_name, size = ?sibling.size, resume_from = have, "downloading model file");
+        let mut request = client.get(url).header("User-Agent", USER_AGENT);
+        if let Some(token) = hf_token {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        if have > 0 {
+            request = request.header("Range", format!("bytes={have}-"));
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|e| format!("Download failed for {file_name}: {e}"))?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(format!("Download of {file_name} answered {status}"));
+        }
+        // A server that ignores the range sends the whole file again.
+        let resumed = have > 0 && status == reqwest::StatusCode::PARTIAL_CONTENT;
+        if !resumed {
+            have = 0;
+        }
+        let total = sibling
+            .size
+            .or_else(|| response.content_length().map(|rest| rest + have))
+            .unwrap_or(0);
+        let mut file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(resumed)
+            .truncate(!resumed)
+            .open(&partial)
+            .await
+            .map_err(|e| format!("Cannot open {}: {e}", partial.display()))?;
+        let mut stream = response.bytes_stream();
+        let mut last_report = have;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| format!("Download stream error for {file_name}: {e}"))?;
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("Write error for {file_name}: {e}"))?;
+            have += chunk.len() as u64;
+            // One report a megabyte, and one at the end.
+            if have - last_report >= 1_048_576 || have == total {
+                last_report = have;
+                let percent = if total > 0 {
+                    (have as f32 / total as f32) * 100.0
+                } else {
+                    0.0
+                };
+                let _ = progress_tx
+                    .send(DownloadProgress {
+                        model_id: model_id.to_string(),
+                        file_name: file_name.to_string(),
+                        bytes_downloaded: have,
+                        bytes_total: total,
+                        percent,
+                    })
+                    .await;
+            }
+        }
+        file.flush()
+            .await
+            .map_err(|e| format!("Flush error for {file_name}: {e}"))?;
+    }
+
+    if let Some(size) = sibling.size {
+        if have != size {
+            return Err(format!(
+                "Download of {file_name} ended at {have} of {size} bytes"
+            ));
+        }
+    }
+    if let Some(large) = &sibling.lfs {
+        let hashed = partial.clone();
+        let digest = tokio::task::spawn_blocking(move || sha256_of(&hashed))
+            .await
+            .map_err(|e| format!("Hash task for {file_name}: {e}"))?
+            .map_err(|e| format!("Cannot hash {file_name}: {e}"))?;
+        if !digest.eq_ignore_ascii_case(&large.sha256) {
+            let _ = std::fs::remove_file(&partial);
+            return Err(format!(
+                "Download of {file_name} does not match the SHA-256 the hub names"
+            ));
+        }
+    }
+    std::fs::rename(&partial, blob).map_err(|e| format!("Cannot place {file_name}: {e}"))
+}
+
+fn sha256_of(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; 1 << 20];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+/// Makes `snapshots/<commit>/<path>` the hub's link to `blobs/<blob_name>`. A
+/// path that is there already is kept.
+fn link_snapshot(
+    repo_dir: &Path,
+    commit: &str,
+    path: &str,
+    blob_name: &str,
+) -> std::io::Result<()> {
+    let pointer = repo_dir.join("snapshots").join(commit).join(path);
+    if std::fs::symlink_metadata(&pointer).is_ok() {
+        return Ok(());
+    }
+    if let Some(parent) = pointer.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    place_link(
+        &repo_dir.join("blobs").join(blob_name),
+        &pointer,
+        path,
+        blob_name,
+    )
+}
+
+/// The hub's relative link, valid wherever the cache is mounted. A system that
+/// refuses links (an iOS sandbox, Windows without the privilege) gets the next
+/// best name of the same bytes, a hard link and then a copy, as the hub's own
+/// tools do there. A name another writer placed meanwhile is kept: nothing is
+/// ever written through it.
+fn place_link(blob: &Path, pointer: &Path, path: &str, blob_name: &str) -> std::io::Result<()> {
+    use std::io::ErrorKind::AlreadyExists;
+    // From `snapshots/<commit>/<path's directories>` up to the repository.
+    let up = "../".repeat(2 + path.matches('/').count());
+    // A name that is there already is the answer, whoever placed it.
+    let or_kept = |tried: std::io::Result<()>| match tried {
+        Err(refused) if refused.kind() == AlreadyExists => Ok(()),
+        other => other,
+    };
+    if or_kept(symlink(&format!("{up}blobs/{blob_name}"), pointer)).is_ok()
+        || or_kept(std::fs::hard_link(blob, pointer)).is_ok()
+    {
+        return Ok(());
+    }
+    // A copy is whole or absent: written beside the name, then renamed.
+    let partial = pointer.with_extension("incomplete-copy");
+    std::fs::copy(blob, &partial)
+        .and_then(|_| std::fs::rename(&partial, pointer))
+        .inspect_err(|_| drop(std::fs::remove_file(&partial)))
+}
+
+#[cfg(unix)]
+fn symlink(relative: &str, pointer: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(relative, pointer)
+}
+
+#[cfg(windows)]
+fn symlink(relative: &str, pointer: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_file(relative.replace('/', "\\"), pointer)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn symlink(_relative: &str, _pointer: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+fn is_hex(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// `<stem>-00001-of-00003.gguf` → `<stem>` and `00003`: the parts of one split
+/// GGUF share both.
+fn split_gguf(path: &str) -> Option<(&str, &str)> {
+    let stem = path.strip_suffix(".gguf")?;
+    let (rest, count) = stem.rsplit_once("-of-")?;
+    let (stem, part) = rest.rsplit_once('-')?;
+    let digits = |text: &str| text.len() == 5 && text.bytes().all(|byte| byte.is_ascii_digit());
+    (digits(part) && digits(count)).then_some((stem, count))
+}
+
+/// Whether `other` is `first` itself or another part of the same split GGUF.
+fn same_gguf(first: &str, other: &str) -> bool {
+    first == other || split_gguf(first).is_some_and(|set| split_gguf(other) == Some(set))
 }
 
 fn selected_hf_path(path: &str, selection: &ModelDownloadSelection) -> bool {
@@ -402,6 +589,7 @@ fn selected_hf_path(path: &str, selection: &ModelDownloadSelection) -> bool {
                 || path.ends_with(".model")
                 || path.ends_with(".tiktoken")
         }
+        ModelDownloadSelection::Files(files) => files.iter().any(|file| file == path),
         ModelDownloadSelection::ExactFile(file) => {
             valid_hf_relative_path(file) && path == file && path.ends_with(".gguf")
         }
@@ -418,118 +606,312 @@ pub fn valid_hf_relative_path(path: &str) -> bool {
         && !trimmed.starts_with('/')
         && !trimmed.starts_with('\\')
         && !trimmed.contains('\\')
+        // A colon is a drive or a stream on Windows: `C:x` leaves the cache.
+        && !trimmed.contains(':')
         && !trimmed
             .split('/')
             .any(|part| part.is_empty() || part == "." || part == "..")
 }
 
-/// Domyslny katalog modeli per platforma
-fn default_model_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        dirs::data_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("TentaFlow.AI")
-            .join("models")
-    }
-    #[cfg(target_os = "ios")]
-    {
-        // iOS: Application Support w sandbox — dirs::data_dir() mapuje na
-        // Library/Application Support, co jest poprawne dla duzych plikow modeli.
-        // Documents/ jest widoczny w Files.app — modele tam nie powinny trafiac.
-        dirs::data_dir()
-            .unwrap_or_else(|| {
-                // Fallback dla iOS gdy dirs nie rozpoznaje platformy
-                PathBuf::from("/var/mobile/Library/Application Support")
-            })
-            .join("TentaFlow.AI")
-            .join("models")
-    }
-    #[cfg(target_os = "linux")]
-    {
-        dirs::data_local_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("tentaflow-ai")
-            .join("models")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        dirs::data_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("TentaFlow.AI")
-            .join("models")
-    }
-    #[cfg(target_os = "android")]
-    {
-        // Android: wewnetrzna pamiec aplikacji
-        let base = std::env::var("ANDROID_DATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("/data/data/ai.tentaflow.mobile/files"));
-        base.join("tentaflow-ai").join("models")
-    }
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "linux",
-        target_os = "windows",
-        target_os = "android"
-    )))]
-    {
-        PathBuf::from("./models")
-    }
-}
-
-/// Sprawdza czy katalog zawiera pliki o danym rozszerzeniu
-fn has_files_with_ext(dir: &std::path::Path, ext: &str) -> bool {
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            if entry.path().extension().map(|e| e == ext).unwrap_or(false) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Wykrywa format modelu w katalogu
-fn detect_format(dir: &std::path::Path) -> String {
-    if has_files_with_ext(dir, "gguf") {
-        return "gguf".to_string();
-    }
-    // Sprawdz czy to MLX (safetensors + config z mlx)
-    if has_files_with_ext(dir, "safetensors") {
-        let config_path = dir.join("config.json");
-        if config_path.exists() {
-            if let Ok(content) = std::fs::read_to_string(&config_path) {
-                if content.contains("mlx") {
-                    return "mlx".to_string();
-                }
-            }
-        }
-        return "safetensors".to_string();
-    }
-    "unknown".to_string()
-}
-
-/// Oblicza rozmiar katalogu rekurencyjnie
-fn dir_size(dir: &std::path::Path) -> u64 {
-    let mut total: u64 = 0;
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                total += entry.metadata().map(|m| m.len()).unwrap_or(0);
-            } else if path.is_dir() {
-                total += dir_size(&path);
-            }
-        }
-    }
-    total
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{selected_hf_path, valid_hf_relative_path, ModelDownloadSelection};
+    use super::*;
+    use wiremock::matchers::{header, method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn store_at(dir: &Path, server: &MockServer) -> ModelStore {
+        ModelStore {
+            base_dir: dir.to_path_buf(),
+            endpoint: server.uri(),
+        }
+    }
+
+    fn hex_sha256(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// A repository with a large GGUF in two parts, another quantization, a
+    /// small configuration file and a file in a directory.
+    async fn repository(server: &MockServer, weights: &[u8]) {
+        let large = hex_sha256(weights);
+        let siblings = serde_json::json!({
+            "sha": COMMIT,
+            "siblings": [
+                {"rfilename": "config.json", "size": 2, "blobId": "aa11"},
+                {"rfilename": "1_Pooling/config.json", "size": 3, "blobId": "bb22"},
+                {"rfilename": "model-Q4_K_M-00001-of-00002.gguf", "size": weights.len(),
+                 "blobId": "cc33", "lfs": {"sha256": large, "size": weights.len()}},
+                {"rfilename": "model-Q4_K_M-00002-of-00002.gguf", "size": 4, "blobId": "dd44"},
+                {"rfilename": "model-Q8_0.gguf", "size": 5, "blobId": "ee55"},
+                {"rfilename": "README.md", "size": 6, "blobId": "ff66"},
+            ]
+        });
+        Mock::given(method("GET"))
+            .and(path("/api/models/org/name/revision/main"))
+            .and(query_param("blobs", "true"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(siblings))
+            .mount(server)
+            .await;
+        for (file, body) in [
+            ("config.json", b"{}".to_vec()),
+            ("1_Pooling/config.json", b"{ }".to_vec()),
+            ("model-Q4_K_M-00001-of-00002.gguf", weights.to_vec()),
+            ("model-Q4_K_M-00002-of-00002.gguf", b"part".to_vec()),
+            ("model-Q8_0.gguf", b"eight".to_vec()),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(format!("/org/name/resolve/{COMMIT}/{file}")))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                .mount(server)
+                .await;
+        }
+    }
+
+    fn progress() -> mpsc::Sender<DownloadProgress> {
+        let (sender, mut receiver) = mpsc::channel(64);
+        tokio::spawn(async move { while receiver.recv().await.is_some() {} });
+        sender
+    }
+
+    /// **A downloaded model lies in the hub's own cache layout**: the bytes
+    /// under `blobs/<etag>` (the SHA-256 of a large file, the blob id of a
+    /// small one), every repository path a relative link under
+    /// `snapshots/<commit>/`, `refs/main` naming the commit. A split GGUF
+    /// comes whole, a file in a directory is not skipped, and nothing the
+    /// cache holds already is asked of the hub again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_download_lands_in_the_hubs_cache_layout_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        let weights = vec![7_u8; 3_000_000];
+        repository(&server, &weights).await;
+        let store = store_at(dir.path(), &server);
+
+        let gguf = store
+            .download_model_selection(
+                "org/name",
+                None,
+                progress(),
+                ModelDownloadSelection::GgufQuantization("q4_k_m".into()),
+            )
+            .await
+            .unwrap();
+        let repo = dir.path().join("models--org--name");
+        let snapshot = repo.join("snapshots").join(COMMIT);
+        assert_eq!(gguf, snapshot.join("model-Q4_K_M-00001-of-00002.gguf"));
+        assert_eq!(std::fs::read(&gguf).unwrap(), weights);
+        assert_eq!(
+            std::fs::read_link(&gguf).unwrap(),
+            PathBuf::from(format!("../../blobs/{}", hex_sha256(&weights)))
+        );
+        assert_eq!(
+            std::fs::read(snapshot.join("model-Q4_K_M-00002-of-00002.gguf")).unwrap(),
+            b"part",
+            "the second part of a split GGUF comes with the first"
+        );
+        assert!(!snapshot.join("model-Q8_0.gguf").exists());
+        assert_eq!(
+            std::fs::read_to_string(repo.join("refs/main")).unwrap(),
+            COMMIT
+        );
+
+        // The whole repository next: the two GGUF parts are in the cache.
+        let fetched_before = server.received_requests().await.unwrap().len();
+        let all = store
+            .download_model("org/name", None, progress())
+            .await
+            .unwrap();
+        assert_eq!(all, snapshot);
+        assert_eq!(
+            std::fs::read_link(snapshot.join("1_Pooling/config.json")).unwrap(),
+            PathBuf::from("../../../blobs/bb22"),
+            "a file in a directory is fetched and linked from its depth"
+        );
+        assert!(!snapshot.join("README.md").exists());
+        let asked: Vec<String> = server.received_requests().await.unwrap()[fetched_before..]
+            .iter()
+            .map(|request| request.url.path().to_string())
+            .collect();
+        assert!(
+            !asked.iter().any(|path| path.contains("Q4_K_M")),
+            "a file the cache holds is not downloaded again: {asked:?}"
+        );
+        assert_eq!(
+            asked.len(),
+            4,
+            "the revision and three new files: {asked:?}"
+        );
+        let names = |directory: &Path| {
+            let mut names: Vec<String> = std::fs::read_dir(directory)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let mut blobs = vec![
+            "aa11".to_string(),
+            "bb22".into(),
+            "dd44".into(),
+            "ee55".into(),
+        ];
+        blobs.push(hex_sha256(&weights));
+        blobs.sort();
+        assert_eq!(names(&repo.join("blobs")), blobs, "no partial file is left");
+    }
+
+    /// **A large file that is not the bytes the hub names never takes its
+    /// place**, and a file the hub refuses fails the download instead of
+    /// leaving a model without it.
+    #[tokio::test]
+    async fn a_file_that_fails_its_sha256_or_its_request_fails_the_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        let named = hex_sha256(b"the bytes the hub names");
+        Mock::given(method("GET"))
+            .and(path("/api/models/org/name/revision/main"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "sha": COMMIT,
+                "siblings": [
+                    {"rfilename": "model.gguf", "size": 5, "blobId": "cc33",
+                     "lfs": {"sha256": named, "size": 5}},
+                    {"rfilename": "gone.gguf", "size": 5, "blobId": "dd44"},
+                ]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/org/name/resolve/{COMMIT}/model.gguf")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"other".to_vec()))
+            .mount(&server)
+            .await;
+        let store = store_at(dir.path(), &server);
+
+        let refused = store
+            .download_model_selection(
+                "org/name",
+                None,
+                progress(),
+                ModelDownloadSelection::ExactFile("model.gguf".into()),
+            )
+            .await
+            .unwrap_err();
+        assert!(refused.contains("SHA-256"), "{refused}");
+        let blobs = dir.path().join("models--org--name/blobs");
+        assert_eq!(
+            std::fs::read_dir(&blobs).unwrap().count(),
+            0,
+            "nothing is kept"
+        );
+        assert!(!dir.path().join("models--org--name/snapshots").exists());
+
+        let refused = store
+            .download_model_selection(
+                "org/name",
+                None,
+                progress(),
+                ModelDownloadSelection::ExactFile("gone.gguf".into()),
+            )
+            .await
+            .unwrap_err();
+        assert!(refused.contains("404"), "{refused}");
+        assert!(!dir.path().join("models--org--name/refs").exists());
+    }
+
+    /// **An interrupted download goes on from where it stopped**, and the
+    /// token is sent to the hub with every request that needs it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_interrupted_download_resumes_and_carries_the_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        let weights = b"0123456789".to_vec();
+        Mock::given(method("GET"))
+            .and(path("/api/models/org/name/revision/main"))
+            .and(header("Authorization", "Bearer a-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "sha": COMMIT,
+                "siblings": [{"rfilename": "model.gguf", "size": 10, "blobId": "cc33",
+                              "lfs": {"sha256": hex_sha256(&weights), "size": 10}}]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/org/name/resolve/{COMMIT}/model.gguf")))
+            .and(header("Authorization", "Bearer a-token"))
+            .and(header("Range", "bytes=4-"))
+            .respond_with(ResponseTemplate::new(206).set_body_bytes(weights[4..].to_vec()))
+            .mount(&server)
+            .await;
+        let blobs = dir.path().join("models--org--name/blobs");
+        std::fs::create_dir_all(&blobs).unwrap();
+        std::fs::write(
+            blobs.join(format!("{}.incomplete", hex_sha256(&weights))),
+            &weights[..4],
+        )
+        .unwrap();
+
+        let file = store_at(dir.path(), &server)
+            .download_model_selection(
+                "org/name",
+                Some("a-token"),
+                progress(),
+                ModelDownloadSelection::Files(vec!["model.gguf".into()]),
+            )
+            .await
+            .unwrap()
+            .join("model.gguf");
+        assert_eq!(std::fs::read(file).unwrap(), weights);
+    }
+
+    /// The real hub: a voice of a public repository (one small file the hub
+    /// keeps in git, one large file it keeps in large-file storage, both in
+    /// directories) lands in the layout the hub's own tools read.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "needs the network: downloads 60 MB from the hub"]
+    async fn a_real_repository_lands_in_the_hubs_cache_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let voice = "pl/pl_PL/darkman/medium/pl_PL-darkman-medium.onnx";
+        let snapshot = ModelStore::new(dir.path().to_path_buf())
+            .download_model_selection(
+                "rhasspy/piper-voices",
+                None,
+                progress(),
+                ModelDownloadSelection::Files(vec![voice.to_string(), format!("{voice}.json")]),
+            )
+            .await
+            .unwrap();
+        let repo = dir.path().join("models--rhasspy--piper-voices");
+        assert!(snapshot.starts_with(repo.join("snapshots")));
+        let large = std::fs::read_link(snapshot.join(voice)).unwrap();
+        let name = large.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            name.len(),
+            64,
+            "a large file's blob is named by its SHA-256"
+        );
+        assert_eq!(sha256_of(&snapshot.join(voice)).unwrap(), name);
+        let small = std::fs::read_link(snapshot.join(format!("{voice}.json"))).unwrap();
+        assert_eq!(
+            small.file_name().unwrap().len(),
+            40,
+            "a small file's blob is named by its git id"
+        );
+        let commit = std::fs::read_to_string(repo.join("refs/main")).unwrap();
+        assert_eq!(snapshot.file_name().unwrap().to_string_lossy(), commit);
+        println!(
+            "LIVE_STORE {} {} B",
+            snapshot.display(),
+            std::fs::metadata(snapshot.join(voice)).unwrap().len()
+        );
+    }
 
     #[test]
     fn exact_file_selection_accepts_only_selected_gguf() {
@@ -551,11 +933,112 @@ mod tests {
     }
 
     #[test]
+    fn the_parts_of_one_split_gguf_are_one_file() {
+        assert!(same_gguf("m-00001-of-00003.gguf", "m-00003-of-00003.gguf"));
+        assert!(same_gguf("m.gguf", "m.gguf"));
+        assert!(!same_gguf("m-00001-of-00003.gguf", "n-00001-of-00003.gguf"));
+        assert!(!same_gguf("m-00001-of-00003.gguf", "m-00001-of-00002.gguf"));
+        assert!(!same_gguf("m-Q4_K_M.gguf", "m-Q4_K_M-fixed.gguf"));
+    }
+
+    #[test]
     fn hf_relative_path_rejects_traversal() {
         assert!(valid_hf_relative_path("nested/model.gguf"));
         assert!(!valid_hf_relative_path("../model.gguf"));
         assert!(!valid_hf_relative_path("nested/../model.gguf"));
         assert!(!valid_hf_relative_path("/tmp/model.gguf"));
         assert!(!valid_hf_relative_path("nested\\model.gguf"));
+        assert!(!valid_hf_relative_path("C:model.gguf"));
+    }
+
+    /// A file's name is a segment of the URL, whatever characters it holds.
+    #[test]
+    fn a_files_name_is_one_segment_of_its_url() {
+        let store = ModelStore {
+            base_dir: PathBuf::from("unused"),
+            endpoint: "https://hub.example/".to_string(),
+        };
+        let url = store
+            .resolve_url("org/name", COMMIT, "dir/a#b ?.json")
+            .unwrap();
+        assert_eq!(
+            url.as_str(),
+            format!("https://hub.example/org/name/resolve/{COMMIT}/dir/a%23b%20%3F.json")
+        );
+    }
+
+    /// **A blob the hub's own tools hold the lock of is waited for**: the
+    /// download starts when the lock is given back, never beside its holder.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_blob_the_hubs_own_tools_hold_is_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        repository(&server, b"unused").await;
+        let store = store_at(dir.path(), &server);
+        let locks = dir.path().join(".locks/models--org--name");
+        std::fs::create_dir_all(&locks).unwrap();
+        let theirs = std::fs::File::create(locks.join("aa11.lock")).unwrap();
+        assert!(try_lock_exclusive(&theirs));
+
+        let fetching = tokio::spawn(async move {
+            let only = ModelDownloadSelection::Files(vec!["config.json".into()]);
+            store
+                .download_model_selection("org/name", None, progress(), only)
+                .await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        assert!(!fetching.is_finished(), "it waits for the lock's holder");
+        assert!(!dir.path().join("models--org--name/blobs/aa11").exists());
+
+        drop(theirs);
+        let snapshot = fetching.await.unwrap().unwrap();
+        assert_eq!(std::fs::read(snapshot.join("config.json")).unwrap(), b"{}");
+    }
+
+    /// **Two deploys of one repository at once leave one whole copy**: each
+    /// blob has one writer, the second finds it placed, and a snapshot name
+    /// the other placed meanwhile is kept, never written through.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_downloads_at_once_leave_one_whole_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        let weights = vec![9_u8; 2_000_000];
+        repository(&server, &weights).await;
+        let store = store_at(dir.path(), &server);
+        let fetch = || {
+            let store = store.clone();
+            tokio::spawn(async move { store.download_model("org/name", None, progress()).await })
+        };
+        let all: Vec<_> = (0..6).map(|_| fetch()).collect();
+        let mut snapshot = PathBuf::new();
+        for one in all {
+            snapshot = one.await.unwrap().unwrap();
+        }
+        assert_eq!(
+            std::fs::read(snapshot.join("model-Q4_K_M-00001-of-00002.gguf")).unwrap(),
+            weights
+        );
+        assert_eq!(std::fs::read(snapshot.join("config.json")).unwrap(), b"{}");
+        let asked = server.received_requests().await.unwrap();
+        let fetched = |file: &str| {
+            asked
+                .iter()
+                .filter(|request| request.url.path().ends_with(file))
+                .count()
+        };
+        assert_eq!(fetched("00001-of-00002.gguf"), 1, "one writer a blob");
+        assert_eq!(
+            fetched("/config.json"),
+            2,
+            "the two config files, once each"
+        );
+
+        // A name that is there already is kept and its bytes are untouched.
+        let blob = dir.path().join("models--org--name/blobs/aa11");
+        let pointer = snapshot.join("config.json");
+        place_link(&blob, &pointer, "config.json", "aa11").unwrap();
+        assert_eq!(std::fs::read(&blob).unwrap(), b"{}");
     }
 }

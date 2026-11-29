@@ -42,7 +42,9 @@ ENV TENTAFORGE_HOME=/opt/tentaforge
 RUN chmod 0755 /usr/local/bin/tentaforge-server && tentaforge-server --update \
     && mkdir -p /data/models
 
-ENV TENTAFORGE_MODELS_ROOT=/data/models \
+# The models root is mounted at /data/models; TentaFlow names it as well.
+ENV HF_HOME=/data/models \
+    HF_HUB_CACHE=/data/models \
     TENTAFORGE_DEPLOY_DONE=/var/lib/tentaforge-deploy-done \
     TENTAFORGE_BIND=0.0.0.0 \
     PORT=8000

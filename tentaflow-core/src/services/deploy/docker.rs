@@ -1266,6 +1266,7 @@ mod backend {
 
     pub(super) async fn stop_and_remove(docker: &Docker, id: &str) -> DeployResult<()> {
         let _ = docker.stop_container(id, None).await;
+        super::super::give_models_to_their_owner(id).await;
         docker
             .remove_container(
                 id,
@@ -1634,7 +1635,7 @@ impl DeployStrategy for DockerDeploy {
         .map_err(|e| DeployError::Manifest(format!("apply parameters: {}", e)))?;
 
         // Build env / labels.
-        let mut env = super::standard_engine_env();
+        let mut env = super::container_engine_env();
         for (k, v) in param_app.env {
             env.insert(k, v);
         }
@@ -1866,7 +1867,9 @@ impl DeployStrategy for DockerDeploy {
         // Docker engine end up in the same place as native deploys. Read-write
         // because the container is the one populating the cache.
         let models_host = crate::paths::models_root();
-        let _ = std::fs::create_dir_all(&models_host);
+        // The hub's lock directory is the owner's from the start, so an engine
+        // on the host takes a lock while a container downloads.
+        let _ = std::fs::create_dir_all(models_host.join(".locks"));
         // vLLM cache (Triton kernels, torch.compile, FlashInfer JIT). Kept on
         // the host so a docker rebuild / container restart doesn't trigger a
         // 1-2 min recompile. Mounted at `CONTAINER_VLLM_CACHE_PATH`, paired
@@ -2254,7 +2257,8 @@ impl DeployStrategy for DockerDeploy {
         };
 
         match outcome {
-            SmartProbeOutcome::Ready => {}
+            // The engine downloaded what it serves before it answered.
+            SmartProbeOutcome::Ready => super::give_models_to_their_owner(&container_name).await,
             SmartProbeOutcome::ProcessExited(code) => {
                 if let Some(s) = &self.log_sink {
                     s.info(&format!(
