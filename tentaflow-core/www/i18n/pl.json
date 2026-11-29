@@ -5699,6 +5699,7 @@
     "metric_scope": "ta rozmowa",
     "metric_ttft_hint": "Czas do pierwszego tokenu ostatniej odpowiedzi w tej rozmowie",
     "metric_avg": "śr. <b>{avg}</b> · n=<b>{n}</b>",
+    "status_tool": "Narzędzie: {tool}",
     "tip_title": "Prędkość decode tej rozmowy.",
     "tip_body": "Liczba tokenów generowanych na sekundę w odpowiedziach <b>tylko tej sesji</b> (okno ok. 1 s, próbka co sekundę). To nie jest przepustowość całego serwera ani suma ruchu innych użytkowników — ich zapytania nie zmieniają tej liczby.",
     "tip_empty": "Liczy tokeny na sekundę wyłącznie z tej rozmowy — nie sumuje ruchu innych użytkowników. Pomiar pojawi się po pierwszej odpowiedzi.",

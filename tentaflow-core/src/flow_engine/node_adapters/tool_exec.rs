@@ -24,6 +24,7 @@ use crate::code_studio::tools as code_studio_tools;
 use crate::db::repository;
 use crate::flow_engine::dispatchers::EmbeddingsRequest;
 use crate::flow_engine::dispatchers::ProgressEvent;
+use crate::flow_engine::dispatchers::RerankRequest;
 use crate::flow_engine::envelope::{ChatRole, FlowEnvelope, FlowValue, LlmToolCall, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::InteractionGate;
@@ -36,7 +37,6 @@ use crate::project_studio::{
 use crate::services::org::DEFAULT_ORG_ID;
 
 const NODE_TYPE: &str = "tool_exec";
-const DEFAULT_MAX_RESULT_CHARS: usize = 16_000;
 const DEFAULT_MAX_TOOL_CALLS: usize = 16;
 const TRUNCATION_MARKER: &str = "\n…[truncated]…\n";
 /// Flow variable holding how many tool calls the turn dispatched, summed over
@@ -48,6 +48,72 @@ pub const TOOL_CALLS_TOTAL_VAR: &str = "tool_calls_total";
 /// 16k middle-out truncation, so the model always receives intact JSON (a
 /// middle-out cut through JSON would be unparseable).
 const PROJECT_SEARCH_RESULT_BUDGET: usize = 15_000;
+
+/// Set once a run read the project as a whole (digest, summaries, sources):
+/// an answer written from an overview is not checked claim by claim.
+pub const RAG_OVERVIEW_META: &str = "rag_overview_done";
+
+/// Meta key of the project searches a run has already made.
+const PROJECT_QUERIES_META: &str = "project_search_queries";
+
+fn normalized_query(query: &str) -> String {
+    query.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// How many wordings one `core.project_search` call may carry.
+const PROJECT_SEARCH_MAX_QUERIES: usize = 6;
+
+/// The wordings a `core.project_search` call asks for: `queries`, or the
+/// single `query` a model writes when it has one thing to look for.
+fn requested_project_queries(args: &Value) -> Vec<String> {
+    let mut queries: Vec<String> = Vec::new();
+    let listed = args.get("queries").and_then(|v| v.as_array());
+    for query in listed
+        .into_iter()
+        .flatten()
+        .chain(args.get("query"))
+        .filter_map(|v| v.as_str())
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+    {
+        if !queries.iter().any(|q| normalized_query(q) == normalized_query(query)) {
+            queries.push(query.to_string());
+        }
+    }
+    queries.truncate(PROJECT_SEARCH_MAX_QUERIES);
+    queries
+}
+
+fn asked_project_queries(envelope: &FlowEnvelope) -> Vec<String> {
+    envelope
+        .meta
+        .get(PROJECT_QUERIES_META)
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|q| q.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Meta key of the numbered source list a RAG answer is settled against; the
+/// search flow's blocks and the chat read the same key.
+pub const RAG_CITATIONS_META: &str = "rag_citations";
+
+/// How many search hits the reranker reads for each one `core.project_search`
+/// returns: the search order alone put the wanted provision outside the first
+/// eight often enough that an agent gave up after one call.
+const PROJECT_SEARCH_POOL_FACTOR: usize = 4;
+
+/// Longest fragment text `core.project_search` returns whole. A fragment is one
+/// provision; the answer usually stands past its first sentences.
+const PROJECT_SEARCH_FRAGMENT_CHARS: usize = 6_000;
+
+/// How many first hits of the search order `core.project_search` returns
+/// without asking the reranker — the same guard as the reranker block's
+/// `keep_top` in the search flow.
+const PROJECT_SEARCH_KEEP_TOP: usize = 2;
 
 /// Human-wait budget for a permission grant card (§3.13 B). A grant has no
 /// model-supplied timeout (unlike ask_user), so it uses the shared default.
@@ -63,7 +129,7 @@ const DEFAULT_MAX_PARALLEL_TOOL_CALLS: usize = 4;
 
 /// Core tools that only read. They may run alongside the other calls of a turn
 /// and are the whole of what a critic of a process step may use.
-pub const READ_ONLY_CORE_TOOLS: [CoreToolName; 12] = [
+pub const READ_ONLY_CORE_TOOLS: [CoreToolName; 13] = [
     CoreToolName::FsRead,
     CoreToolName::FsList,
     CoreToolName::FsGlob,
@@ -74,6 +140,7 @@ pub const READ_ONLY_CORE_TOOLS: [CoreToolName; 12] = [
     CoreToolName::AgentList,
     CoreToolName::ProjectSearch,
     CoreToolName::ProjectListSources,
+    CoreToolName::ProjectList,
     CoreToolName::ProjectFileSummaries,
     CoreToolName::ProjectDigest,
 ];
@@ -450,6 +517,201 @@ impl ToolExecNodeAdapter {
         }
     }
 
+    /// Orders a pool of search hits by the reranking model and keeps `top_k`.
+    /// The first `PROJECT_SEARCH_KEEP_TOP` hits of the search order stay in
+    /// the result whatever the model scores: it judges prose and can turn down the table
+    /// or the bare rate that was asked for. Without a reranker the search
+    /// order stands — an agent must still be able to search.
+    async fn rerank_project_hits(
+        ctx: &ExecutionContext,
+        query: &str,
+        pool: Vec<project_knowledge::KnowledgeHit>,
+        top_k: usize,
+    ) -> Vec<project_knowledge::KnowledgeHit> {
+        if pool.len() <= top_k {
+            return pool;
+        }
+        let response = ctx
+            .reranker
+            .rerank(RerankRequest {
+                model: super::reranker::DEFAULT_MODEL_ALIAS.to_string(),
+                query: query.to_string(),
+                documents: pool.iter().map(|hit| hit.text.clone()).collect(),
+                top_n: None,
+                user_id: ctx.user_id.clone(),
+                user_role: ctx.user_role.clone(),
+                flow_depth: ctx.subflow_depth,
+                provenance: ctx.provenance(),
+            })
+            .await;
+        let mut order: Vec<usize> = (0..PROJECT_SEARCH_KEEP_TOP.min(pool.len())).collect();
+        let mut pool: Vec<Option<project_knowledge::KnowledgeHit>> =
+            pool.into_iter().map(Some).collect();
+        let reranked = response.is_ok();
+        match response {
+            Ok(ranked) => {
+                // A hit leaves with the reranking model's score, the scale the
+                // fragments of a search flow are ordered by.
+                for result in &ranked.results {
+                    if let Some(Some(hit)) = pool.get_mut(result.index) {
+                        hit.score = result.score;
+                    }
+                }
+                order.extend(
+                    ranked
+                        .results
+                        .into_iter()
+                        .map(|result| result.index)
+                        .filter(|index| *index >= PROJECT_SEARCH_KEEP_TOP && *index < pool.len()),
+                );
+            }
+            Err(error) => {
+                tracing::warn!("core.project_search: reranker unavailable, search order kept: {error}");
+                order.extend(PROJECT_SEARCH_KEEP_TOP..pool.len());
+            }
+        }
+        order.truncate(top_k);
+        let mut hits: Vec<project_knowledge::KnowledgeHit> = order
+            .into_iter()
+            .filter_map(|index| pool[index].take())
+            .collect();
+        // The kept search leaders hold a place in the result, not its head:
+        // a caller with a small result cap reads only the first fragments.
+        if reranked {
+            hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+        }
+        hits
+    }
+
+    /// One `core.project_search` call over `targets` — the project the call or
+    /// the conversation names, or every project the user may read when
+    /// neither does. Each target carries the name its hits are marked with
+    /// (empty for a single named project).
+    #[allow(clippy::too_many_arguments)]
+    async fn search_projects(
+        ctx: &ExecutionContext,
+        envelope: &FlowEnvelope,
+        call: &LlmToolCall,
+        args: &Value,
+        org: &str,
+        user_id: &str,
+        targets: Vec<(String, String)>,
+    ) -> ToolCallResult {
+        // A small model re-sends the query that just failed it. The
+        // same words find the same fragments, so a repeat is dropped,
+        // and a call made of repeats alone is refused with the one
+        // thing that helps: a reason to change the words.
+        let asked = asked_project_queries(envelope);
+        let requested = requested_project_queries(args);
+        if requested.is_empty() {
+            return error_result(call, "missing required argument 'queries'".to_string());
+        }
+        let queries: Vec<String> = requested
+            .into_iter()
+            .filter(|query| !asked.contains(&normalized_query(query)))
+            .collect();
+        if queries.is_empty() {
+            return error_result(
+                call,
+                "every one of these queries was already searched in this run and their \
+                 fragments are above; search with different words (terms the documents \
+                 themselves use, a provision number) or finish"
+                    .to_string(),
+            );
+        }
+        let top_k =
+            project_knowledge::clamp_top_k(args.get("top_k").and_then(|v| v.as_u64()));
+        let source_ids = string_array(args, "source_ids");
+
+        let embed = ctx
+            .embeddings
+            .embed(EmbeddingsRequest {
+                model: project_ingest::EMBEDDINGS_ALIAS.to_string(),
+                inputs: queries.clone(),
+                dimensions: None,
+                encoding_format: None,
+                user: None,
+                extra: serde_json::Map::new(),
+                user_id: Some(user_id.to_string()),
+                user_role: ctx.user_role.clone(),
+                flow_depth: ctx.subflow_depth,
+                // §2.5 — the run's stamp, from `ctx`, never from `envelope.meta`.
+                provenance: ctx.provenance(),
+            })
+            .await;
+        // Access is read again after the model call: it may have been
+        // withdrawn while the embedding was computed.
+        for (project_id, _) in &targets {
+            if let Err(error) = project_knowledge::require_member(org, project_id, user_id) {
+                return error_result(call, error.to_string());
+            }
+        }
+        let vectors = match embed {
+            Ok(response) if response.vectors.len() == queries.len() => response.vectors,
+            Ok(_) => return error_result(call, "query embedding empty".to_string()),
+            Err(e) => return error_result(call, format!("query embedding: {e}")),
+        };
+        // The reranking model reads every fragment of every pool, so
+        // several wordings share the depth one wording would get.
+        let pool_size = (top_k * PROJECT_SEARCH_POOL_FACTOR / queries.len())
+            .max(top_k)
+            .min(project_knowledge::MAX_TOP_K as usize);
+        let mut pools = Vec::with_capacity(queries.len());
+        for (query, query_vec) in queries.iter().zip(&vectors) {
+            let mut per_project = Vec::with_capacity(targets.len());
+            for (project_id, project_name) in &targets {
+                match project_knowledge::search(
+                    &ctx.vectors,
+                    org,
+                    project_id,
+                    query_vec,
+                    Some(query),
+                    &source_ids,
+                    pool_size,
+                ) {
+                    Ok(hits) => per_project.push(
+                        hits.into_iter()
+                            .map(|mut hit| {
+                                hit.project_name = project_name.clone();
+                                hit
+                            })
+                            .collect(),
+                    ),
+                    Err(error) => return error_result(call, error.to_string()),
+                }
+            }
+            // Scores of different collections are not one scale, so several
+            // projects give their fragments in turns, best of each first. Each
+            // keeps the depth a search of it alone would have, up to what the
+            // reranking model is asked to read at once.
+            let merged = (pool_size * targets.len()).min(project_knowledge::MAX_TOP_K as usize);
+            let pool = project_knowledge::interleave_hits(per_project, merged);
+            pools.push(pool);
+        }
+        // Every wording is ranked against its own words, then the
+        // lists are taken in turns: the best fragment of each wording
+        // comes before the second best of any.
+        let ranked = futures::future::join_all(
+            queries
+                .iter()
+                .zip(pools)
+                .map(|(query, pool)| Self::rerank_project_hits(ctx, query, pool, top_k)),
+        )
+        .await;
+        let hits = project_knowledge::interleave_hits(ranked, top_k);
+        let output = project_knowledge::hits_to_json_bounded(
+            &hits,
+            PROJECT_SEARCH_FRAGMENT_CHARS,
+            PROJECT_SEARCH_RESULT_BUDGET,
+        );
+        ToolCallResult {
+            tool_call_id: call.id.clone(),
+            name: call.name.clone(),
+            content: output.to_string(),
+            success: true,
+        }
+    }
+
     /// Runs one `core.project_search` / `core.project_list_sources` call.
     /// The principal's user must be a member of the project (the shared
     /// membership gate answers non-members and missing projects identically,
@@ -460,6 +722,7 @@ impl ToolExecNodeAdapter {
     async fn run_project_knowledge_call(
         ctx: &ExecutionContext,
         principal: &AgentPrincipal,
+        envelope: &FlowEnvelope,
         call: &LlmToolCall,
     ) -> ToolCallResult {
         let args: Value = match serde_json::from_str(&call.arguments) {
@@ -476,15 +739,51 @@ impl ToolExecNodeAdapter {
             .org_id
             .clone()
             .unwrap_or_else(|| DEFAULT_ORG_ID.to_string());
-        let Some(project_id) = args
+        if CoreToolName::from_public_name(&call.name) == Some(CoreToolName::ProjectList) {
+            return match project_knowledge::readable_projects_json(&org, user_id) {
+                Ok(output) => ToolCallResult {
+                    tool_call_id: call.id.clone(),
+                    name: call.name.clone(),
+                    content: output.to_string(),
+                    success: true,
+                },
+                Err(e) => error_result(call, e.to_string()),
+            };
+        }
+        // A run started inside a project (its chat) already names the project
+        // in the entry point's stamp; the model then need not repeat an id.
+        let named = args
             .get("project_id")
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
-        else {
-            return error_result(call, "missing required argument 'project_id'".to_string());
+            .or_else(|| {
+                envelope
+                    .meta
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+            });
+        let is_search =
+            CoreToolName::from_public_name(&call.name) == Some(CoreToolName::ProjectSearch);
+        let Some(project_id) = named else {
+            if !is_search {
+                return error_result(call, "missing required argument 'project_id'".to_string());
+            }
+            // A question that names no project is asked of every project the
+            // user may read: the model need not guess which one holds it.
+            let mut targets = match project_knowledge::readable_projects(&org, user_id) {
+                Ok(targets) => targets,
+                Err(e) => return error_result(call, e.to_string()),
+            };
+            targets.truncate(project_knowledge::MAX_SEARCHED_PROJECTS);
+            return Self::search_projects(ctx, envelope, call, &args, &org, user_id, targets).await;
         };
         if let Err(e) = project_knowledge::require_member(&org, project_id, user_id) {
             return error_result(call, e.to_string());
+        }
+        if is_search {
+            let targets = vec![(project_id.to_string(), String::new())];
+            return Self::search_projects(ctx, envelope, call, &args, &org, user_id, targets).await;
         }
 
         let outcome = match CoreToolName::from_public_name(&call.name) {
@@ -573,74 +872,6 @@ impl ToolExecNodeAdapter {
                         outcome
                     }
                     Err(e) => Err(e),
-                }
-            }
-            Some(CoreToolName::ProjectSearch) => {
-                let Some(query) = args
-                    .get("query")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                else {
-                    return error_result(call, "missing required argument 'query'".to_string());
-                };
-                let top_k =
-                    project_knowledge::clamp_top_k(args.get("top_k").and_then(|v| v.as_u64()));
-                let source_ids: Vec<String> = args
-                    .get("source_ids")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|x| x.as_str())
-                            .filter(|s| !s.is_empty())
-                            .map(|s| s.to_string())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-
-                let embed = ctx
-                    .embeddings
-                    .embed(EmbeddingsRequest {
-                        model: project_ingest::EMBEDDINGS_ALIAS.to_string(),
-                        inputs: vec![query.to_string()],
-                        dimensions: None,
-                        encoding_format: None,
-                        user: None,
-                        extra: serde_json::Map::new(),
-                        user_id: Some(user_id.to_string()),
-                        user_role: ctx.user_role.clone(),
-                        flow_depth: ctx.subflow_depth,
-                        // §2.5 — the run's stamp, from `ctx`, never from `envelope.meta`.
-                        provenance: ctx.provenance(),
-                    })
-                    .await;
-                if let Err(error) = project_knowledge::require_member(&org, project_id, user_id) {
-                    return error_result(call, error.to_string());
-                }
-                match embed {
-                    Ok(response) => match response
-                        .vectors
-                        .into_iter()
-                        .next()
-                        .filter(|v| !v.is_empty())
-                    {
-                        Some(query_vec) => project_knowledge::search(
-                            &ctx.vectors,
-                            &org,
-                            project_id,
-                            &query_vec,
-                            &source_ids,
-                            top_k,
-                        )
-                        .map(|hits| {
-                            project_knowledge::hits_to_json_bounded(
-                                &hits,
-                                PROJECT_SEARCH_RESULT_BUDGET,
-                            )
-                        }),
-                        None => Err(anyhow!("query embedding empty")),
-                    },
-                    Err(e) => Err(anyhow!("query embedding: {e}")),
                 }
             }
             _ => Err(anyhow!(
@@ -1138,7 +1369,7 @@ impl ToolExecNodeAdapter {
                 ),
             }
         } else if Self::is_project_knowledge(&call.name) {
-            Self::run_project_knowledge_call(ctx, &principal, call).await
+            Self::run_project_knowledge_call(ctx, &principal, envelope, call).await
         } else if Self::is_case_save(&call.name) {
             Self::run_case_save_call(ctx, &principal, envelope, call).await
         } else if Self::is_code_studio(&call.name) {
@@ -1207,8 +1438,6 @@ impl NodeAdapter for ToolExecNodeAdapter {
             .clone()
             .ok_or_else(|| anyhow!("tool_exec: AgentService slot not wired"))?;
 
-        let max_result_chars =
-            super::setting_usize(node, "max_result_chars", DEFAULT_MAX_RESULT_CHARS, 1, usize::MAX);
         let max_tool_calls =
             super::setting_usize(node, "max_tool_calls_per_iteration", DEFAULT_MAX_TOOL_CALLS, 1, usize::MAX);
 
@@ -1409,6 +1638,95 @@ impl NodeAdapter for ToolExecNodeAdapter {
                 "at": Utc::now().to_rfc3339(),
             });
             let _ = repository::append_agent_run_log(service.db(), run_id, &step.to_string());
+        }
+
+        // Fragments a search returned join the run's one numbered source list,
+        // after the parallel calls are back in the model's order.
+        let mut citations = out
+            .meta
+            .get(RAG_CITATIONS_META)
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let known = citations.len();
+        // A block that sets no cap sizes results to the model: all results of
+        // one turn share half of its context window, and a single one takes at
+        // most a quarter, so the turn still fits beside what came before it.
+        let max_result_chars = match node
+            .config
+            .get("max_result_chars")
+            .and_then(|v| v.as_u64())
+            .filter(|n| *n > 0)
+        {
+            Some(n) => n as usize,
+            None => {
+                let window_chars = super::context_window_tokens(envelope, ctx).await
+                    * super::CONTEXT_CHARS_PER_TOKEN;
+                (window_chars / 2 / results.len().max(1)).min(window_chars / 4)
+            }
+        };
+
+        let mut results = results;
+        for result in results.iter_mut().filter(|r| {
+            r.success && CoreToolName::from_public_name(&r.name) == Some(CoreToolName::ProjectSearch)
+        }) {
+            if let Ok(mut parsed) = serde_json::from_str::<Value>(&result.content) {
+                project_knowledge::label_hits(&mut parsed, &mut citations);
+                // A block with a smaller cap than the search budget gets fewer
+                // whole fragments: a result cut in the middle is not JSON, and
+                // the fragments it loses stay in the run's source list.
+                let mut content = parsed.to_string();
+                while content.chars().count() > max_result_chars {
+                    match parsed.get_mut("hits").and_then(|h| h.as_array_mut()) {
+                        Some(hits) if hits.len() > 1 => hits.pop(),
+                        _ => break,
+                    };
+                    content = parsed.to_string();
+                }
+                result.content = content;
+            }
+        }
+        let mut overview = false;
+        for result in results.iter().filter(|r| {
+            r.success
+                && matches!(
+                    CoreToolName::from_public_name(&r.name),
+                    Some(
+                        CoreToolName::ProjectDigest
+                            | CoreToolName::ProjectFileSummaries
+                            | CoreToolName::ProjectListSources
+                    )
+                )
+        }) {
+            if let Ok(parsed) = serde_json::from_str::<Value>(&result.content) {
+                overview |= project_knowledge::label_overview(&parsed, &mut citations);
+            }
+        }
+        if citations.len() > known || overview {
+            out.meta
+                .insert(RAG_CITATIONS_META.into(), Value::Array(citations));
+        }
+        if overview {
+            out.meta.insert(RAG_OVERVIEW_META.into(), Value::Bool(true));
+        }
+        let mut asked = asked_project_queries(&out);
+        let asked_before = asked.len();
+        for call in calls.iter().filter(|call| {
+            CoreToolName::from_public_name(&call.name) == Some(CoreToolName::ProjectSearch)
+        }) {
+            let Ok(args) = serde_json::from_str::<Value>(&call.arguments) else {
+                continue;
+            };
+            for query in requested_project_queries(&args) {
+                let query = normalized_query(&query);
+                if !asked.contains(&query) {
+                    asked.push(query);
+                }
+            }
+        }
+        if asked.len() > asked_before {
+            out.meta
+                .insert(PROJECT_QUERIES_META.into(), serde_json::json!(asked));
         }
 
         // Truncate each result middle-out, then append as role=tool messages
@@ -2164,6 +2482,7 @@ mod tests {
                     "org-tool-search",
                     &project_id,
                     &[0.1, 0.2, 0.3],
+                    None,
                     &[],
                     10
                 )

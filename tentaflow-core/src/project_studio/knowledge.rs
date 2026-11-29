@@ -38,6 +38,9 @@ pub struct KnowledgeHit {
     pub score: f32,
     pub text: String,
     pub location: String,
+    /// Set when one search covered several projects, so the reader of a hit
+    /// knows which one it came from.
+    pub project_name: String,
 }
 
 /// Uniform denial: the same message for "no such project" and "not a member",
@@ -60,6 +63,42 @@ pub fn require_member(org_id: &str, project_id: &str, user_id: &str) -> Result<P
     Ok(record)
 }
 
+/// How many projects one search may cover when the caller names none.
+pub const MAX_SEARCHED_PROJECTS: usize = 8;
+
+/// `(project_id, name)` of the projects `user_id` may read, for a search that
+/// names no project.
+pub fn readable_projects(org_id: &str, user_id: &str) -> Result<Vec<(String, String)>> {
+    let listed = readable_projects_json(org_id, user_id)?;
+    Ok(listed["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p["project_id"].as_str()?.to_string(), p["name"].as_str()?.to_string())))
+        .collect())
+}
+
+/// The active projects whose knowledge `user_id` may read, for an agent that
+/// starts from a question rather than a project. The same permission as
+/// `require_member`, so the list never names a project a search would refuse.
+pub fn readable_projects_json(org_id: &str, user_id: &str) -> Result<serde_json::Value> {
+    let mut projects = Vec::new();
+    for record in repository::list_projects(org_id, false)? {
+        let access = repository::project_access(&record, user_id, false)?;
+        if access.allows(
+            tentaflow_protocol::project_studio::access::ProjectArea::Knowledge,
+            tentaflow_protocol::project_studio::access::ProjectPermissionLevel::Read,
+        ) {
+            projects.push(serde_json::json!({
+                "project_id": record.project_id,
+                "name": record.name,
+                "description": record.description,
+            }));
+        }
+    }
+    Ok(serde_json::json!({ "projects": projects }))
+}
+
 /// Clamps a caller-supplied `top_k` into the supported range, defaulting when
 /// absent. A hint outside the range is clamped (not rejected) — flows and
 /// models should degrade, not fail, on an oversized ask.
@@ -68,7 +107,8 @@ pub fn clamp_top_k(raw: Option<u64>) -> usize {
 }
 
 /// Searches the project's `passages` namespace with an already-embedded query
-/// vector. A project whose knowledge base was never ingested has no namespace —
+/// vector, fused with a word search over `words` when the caller has the
+/// question's text (a namespace created without the sparse field ignores it). A project whose knowledge base was never ingested has no namespace —
 /// that is an empty result, not an error. Source name/kind are joined from the
 /// per-project `project.db` (skipped entirely when there are no hits).
 pub fn search(
@@ -76,6 +116,7 @@ pub fn search(
     org_id: &str,
     project_id: &str,
     query_vec: &[f32],
+    words: Option<&str>,
     source_ids: &[String],
     top_k: usize,
 ) -> Result<Vec<KnowledgeHit>> {
@@ -104,13 +145,22 @@ pub fn search(
     .collect();
     // Projekt bez zaingestowanej wiedzy nie ma jeszcze przestrzeni — to pusty
     // wynik, nie blad (stad `missing_is_empty`).
+    // A collection has the word-search field from its creation or never, so a
+    // project indexed before it is searched by meaning alone.
+    let by_words = vectors
+        .stores_sparse(org_id, &scope, ingest::VECTOR_NAMESPACE)
+        .map_err(|e| anyhow!("vector search: {e}"))?
+        == Some(true);
     let raw_hits = crate::services::vector::doc_vectors::search_namespace(
         vectors,
         org_id,
         &scope,
         ingest::VECTOR_NAMESPACE,
         query_vec,
-        None,
+        words
+            .filter(|_| by_words)
+            .map(crate::services::vector::lexical::encode_query)
+            .as_ref(),
         top_k,
         filter.as_ref(),
         &output_fields,
@@ -160,6 +210,7 @@ pub fn search(
                 score: hit.score,
                 text: fields.remove("text").unwrap_or_default(),
                 location: fields.remove("location").unwrap_or_default(),
+                project_name: String::new(),
             }
         })
         .collect())
@@ -176,35 +227,190 @@ pub fn hits_to_json(hits: &[KnowledgeHit], snippet_chars: usize) -> serde_json::
     serde_json::json!({
         "hits": hits
             .iter()
-            .map(|h| serde_json::json!({
-                "source_id": h.source_id,
-                "source_name": h.source_name,
-                "file_path": h.file_path,
-                "chunk_index": h.chunk_index,
-                "score": h.score,
-                "snippet": snippet(&h.text, snippet_chars),
-                "location": h.location,
-            }))
+            .map(|h| {
+                let mut hit = serde_json::json!({
+                    "source_id": h.source_id,
+                    "source_name": h.source_name,
+                    "file_id": h.file_id,
+                    "file_path": h.file_path,
+                    "chunk_index": h.chunk_index,
+                    "score": h.score,
+                    "snippet": snippet(&h.text, snippet_chars),
+                    "location": h.location,
+                });
+                if !h.project_name.is_empty() {
+                    hit["project"] = serde_json::json!(h.project_name);
+                }
+                hit
+            })
             .collect::<Vec<_>>(),
     })
 }
 
-/// Like `hits_to_json` but bounded to `max_chars` of serialized JSON: snippets
-/// are halved until the payload fits, then trailing hits are dropped. Keeps a
-/// tool result valid JSON instead of relying on the middle-out truncation of
-/// tool_exec (which would cut through the JSON).
-pub fn hits_to_json_bounded(hits: &[KnowledgeHit], max_chars: usize) -> serde_json::Value {
+/// Like `hits_to_json` but bounded to `max_chars` of serialized JSON. Hits come
+/// best first, so the tail is dropped before any text is cut: a whole fragment
+/// answers a question, half of every fragment may answer none. Only a single
+/// hit that still does not fit is shortened. Keeps a tool result valid JSON
+/// instead of relying on the middle-out truncation of tool_exec.
+pub fn hits_to_json_bounded(
+    hits: &[KnowledgeHit],
+    snippet_chars: usize,
+    max_chars: usize,
+) -> serde_json::Value {
     let mut kept = hits.len();
-    let mut snippet_chars = DEFAULT_SNIPPET_CHARS;
+    let mut snippet_chars = snippet_chars;
     loop {
         let json = hits_to_json(&hits[..kept], snippet_chars);
         if json.to_string().chars().count() <= max_chars || kept == 0 {
             return json;
         }
-        if snippet_chars > 100 {
+        if kept > 1 {
+            kept -= 1;
+        } else if snippet_chars > 100 {
             snippet_chars /= 2;
         } else {
-            kept -= 1;
+            kept = 0;
+        }
+    }
+}
+
+/// One list out of the ranked lists of several wordings of a question: the
+/// lists are read in turns, a fragment found by more than one wording counts
+/// once, and `limit` fragments are kept.
+pub fn interleave_hits(ranked: Vec<Vec<KnowledgeHit>>, limit: usize) -> Vec<KnowledgeHit> {
+    let mut lists: Vec<_> = ranked.into_iter().map(Vec::into_iter).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    loop {
+        let mut advanced = false;
+        for list in lists.iter_mut() {
+            for hit in list.by_ref() {
+                advanced = true;
+                if seen.insert((hit.file_id.clone(), hit.chunk_index)) {
+                    out.push(hit);
+                    break;
+                }
+            }
+            if out.len() >= limit {
+                return out;
+            }
+        }
+        if !advanced {
+            return out;
+        }
+    }
+}
+
+/// What a run learned about the project as a whole — a digest, file
+/// summaries, the source list — joins the run's source list as well, so the
+/// agent that writes the answer sees what the gathering agent read. Each kind
+/// has one entry per file (or one for the project), replaced on a repeat.
+/// Returns whether anything entered.
+pub fn label_overview(result: &serde_json::Value, citations: &mut Vec<serde_json::Value>) -> bool {
+    let mut entries: Vec<(String, String, String)> = Vec::new();
+    if let Some(digest) = result.get("digest").and_then(|d| d.as_str()) {
+        entries.push((
+            "project-overview".to_string(),
+            "project overview".to_string(),
+            digest.to_string(),
+        ));
+    }
+    for item in result
+        .get("items")
+        .and_then(|i| i.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let (Some(file_id), Some(summary)) = (
+            item.get("file_id").and_then(|v| v.as_str()),
+            item.get("summary").and_then(|v| v.as_str()),
+        ) else {
+            continue;
+        };
+        let path = item.get("path").and_then(|v| v.as_str()).unwrap_or(file_id);
+        entries.push((format!("summary:{file_id}"), path.to_string(), summary.to_string()));
+    }
+    if let Some(sources) = result.get("sources").and_then(|s| s.as_array()) {
+        let names: Vec<String> = sources
+            .iter()
+            .filter_map(|s| s.get("name").and_then(|n| n.as_str()))
+            .map(|name| format!("- {name}"))
+            .collect();
+        if !names.is_empty() {
+            entries.push((
+                "project-sources".to_string(),
+                "project sources".to_string(),
+                names.join("\n"),
+            ));
+        }
+    }
+    let entered = !entries.is_empty();
+    for (doc_id, path, text) in entries {
+        let entry = serde_json::json!({
+            "doc_id": doc_id,
+            "chunk_index": 0,
+            "path": path,
+            "file_path": path,
+            "text": text,
+            "score": 1.0,
+        });
+        match citations.iter().position(|c| c.get("doc_id") == entry.get("doc_id")) {
+            Some(index) => citations[index] = entry,
+            None => citations.push(entry),
+        }
+    }
+    entered
+}
+
+/// Gives every hit of a `core.project_search` result its footnote label and
+/// records the fragment in `citations` — the list `envelope.meta["rag_citations"]`
+/// carries, whose order IS the numbering. A fragment an earlier search of the
+/// same run returned keeps its label, so an agent that searches five times
+/// still cites one list. The recorded text is the text the model was shown:
+/// the figure check must not confirm a number from a part the model never saw.
+pub fn label_hits(result: &mut serde_json::Value, citations: &mut Vec<serde_json::Value>) {
+    let Some(hits) = result.get_mut("hits").and_then(|h| h.as_array_mut()) else {
+        return;
+    };
+    for hit in hits {
+        let same = |c: &serde_json::Value| {
+            c.get("doc_id") == hit.get("file_id") && c.get("chunk_index") == hit.get("chunk_index")
+        };
+        let index = match citations.iter().position(same) {
+            Some(index) => {
+                // Found again by other words: the better score stands.
+                let better = hit.get("score").and_then(|v| v.as_f64())
+                    > citations[index].get("score").and_then(|v| v.as_f64());
+                if better {
+                    citations[index]["score"] = hit.get("score").cloned().unwrap_or_default();
+                }
+                // The model has this text from an earlier search of the run;
+                // sending it again only spends its context.
+                if let Some(fields) = hit.as_object_mut() {
+                    fields.insert(
+                        "snippet".into(),
+                        serde_json::json!("(already returned above under this ref)"),
+                    );
+                }
+                index
+            }
+            None => {
+                citations.push(serde_json::json!({
+                    "doc_id": hit.get("file_id"),
+                    "chunk_index": hit.get("chunk_index"),
+                    "text": hit.get("snippet"),
+                    "score": hit.get("score"),
+                    "source_id": hit.get("source_id"),
+                    "source_name": hit.get("source_name"),
+                    "file_path": hit.get("file_path"),
+                    "path": hit.get("file_path"),
+                    "location": hit.get("location"),
+                }));
+                citations.len() - 1
+            }
+        };
+        if let Some(fields) = hit.as_object_mut() {
+            fields.insert("ref".into(), serde_json::json!(format!("F{}", index + 1)));
         }
     }
 }
@@ -299,6 +505,7 @@ mod tests {
             score: i as f32,
             text: "x".repeat(text_len),
             location: String::new(),
+            project_name: String::new(),
         }
     }
 
@@ -314,10 +521,27 @@ mod tests {
     fn bounded_json_fits_the_budget() {
         let hits: Vec<KnowledgeHit> = (0..50).map(|i| hit(i, 2_000)).collect();
         let budget = 15_000;
-        let json = hits_to_json_bounded(&hits, budget);
+        let json = hits_to_json_bounded(&hits, DEFAULT_SNIPPET_CHARS, budget);
         assert!(json.to_string().chars().count() <= budget);
         // The bounded result still returns SOME hits (it shrinks, not empties).
         assert!(!json["hits"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_fragment_keeps_its_label_across_searches_of_one_run() {
+        let mut citations = Vec::new();
+        let mut first = hits_to_json(&[hit(0, 10), hit(1, 10)], 100);
+        label_hits(&mut first, &mut citations);
+        let mut second = hits_to_json(&[hit(2, 10), hit(1, 10)], 100);
+        label_hits(&mut second, &mut citations);
+        assert_eq!(first["hits"][1]["ref"], "F2");
+        assert_eq!(second["hits"][0]["ref"], "F3");
+        assert_eq!(second["hits"][1]["ref"], "F2");
+        assert_eq!(citations.len(), 3);
+        assert_eq!(citations[2]["chunk_index"], 2);
+        // The repeated fragment goes back as its label alone, the list keeps its text.
+        assert_ne!(second["hits"][1]["snippet"], first["hits"][1]["snippet"]);
+        assert_eq!(citations[1]["text"], first["hits"][1]["snippet"]);
     }
 
     #[test]

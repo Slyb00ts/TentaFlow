@@ -18,7 +18,7 @@ use crate::flow_engine::types::{FlowDataType, FlowNode};
 const NODE_TYPE: &str = "reranker";
 
 /// Domyślny alias modelu rerankera (rozwiązywany przez resolver aliasów A1).
-const DEFAULT_MODEL_ALIAS: &str = "rag-reranker";
+pub const DEFAULT_MODEL_ALIAS: &str = "rag-reranker";
 
 /// Twardy cap liczby kandydatów wysyłanych do cross-encodera (plan §8 — kontrola
 /// wąskiego gardła). Vector-search może zwrócić tysiące kandydatów; reranker

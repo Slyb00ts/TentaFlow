@@ -5040,6 +5040,7 @@
     "metric_scope": "esta conversación",
     "metric_ttft_hint": "Tiempo hasta el primer token de la última respuesta de esta conversación",
     "metric_avg": "prom. <b>{avg}</b> · n=<b>{n}</b>",
+    "status_tool": "Herramienta: {tool}",
     "tip_title": "Velocidad de decode de esta conversación.",
     "tip_body": "Tokens generados por segundo en las respuestas de <b>esta sesión únicamente</b> (ventana de aprox. 1 s, muestra cada segundo). No es el rendimiento de todo el servidor ni la suma del tráfico de otros usuarios — sus peticiones no cambian este número.",
     "tip_empty": "Cuenta tokens por segundo solo de esta conversación — no suma el tráfico de otros usuarios. La primera medición aparece tras la primera respuesta.",

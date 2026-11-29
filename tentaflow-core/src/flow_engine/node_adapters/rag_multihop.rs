@@ -946,7 +946,7 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
         &self,
         node: &FlowNode,
         inputs: &[NodeInput],
-        _ctx: &ExecutionContext,
+        ctx: &ExecutionContext,
     ) -> Result<FlowEnvelope> {
         let input = inputs
             .first()
@@ -957,17 +957,24 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
         // Po pętli payload to werdykt sędziego ostatniego hopu — odbudowujemy
         // payload jako kontekst (oryginalne pytanie + WSZYSTKIE zakumulowane
         // pasaże) dla finalnego LLM, który ma na ich podstawie odpowiedzieć.
+        // Fragments an agent gathered through its tools arrive as the run's
+        // source list and join the accumulated ones; without a retrieval
+        // loop in front, the question is still the flow's own input.
         let accumulated = merge_accumulated(
             &passages_from_meta(&out, META_ACCUMULATED),
-            &[],
+            &passages_from_meta(&out, META_CITATIONS),
             budget.max_passages,
         );
         let question = out
             .meta
             .get(META_ORIGINAL_QUESTION)
             .and_then(|v| v.as_str())
+            .or_else(|| ctx.initial_envelope.payload.as_text())
             .unwrap_or("")
             .to_string();
+        out.meta
+            .entry(META_ORIGINAL_QUESTION.to_string())
+            .or_insert_with(|| Value::String(question.clone()));
         // GraphRAG (E3.2): finalny kontekst FUZUJE pasaże wektorowe z faktami
         // grafowymi ostatniego hopu (meta.rag_graph_facts), żeby finalny LLM —
         // tak jak sędzia — widział OBA źródła. Brak faktów → sam kontekst pasaży.

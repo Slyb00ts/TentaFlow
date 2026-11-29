@@ -3868,9 +3868,15 @@ function chatMessageHtml(m, index) {
   const hasText = (m.content || '').length > 0;
   const body = hasText ? renderMarkdown(m.content, { streaming }) : '';
   const caret = streaming ? '<span class="chat-caret"></span>' : '';
-  const waiting = streaming && !hasText
+  // The step of the flow that runs now stays visible for the whole turn: an
+  // answer is still being checked after its last token arrived.
+  const status = streaming && m.status
+    ? `<span class="chat-status__text">${escapeHtml(m.status)}</span>`
+    : '';
+  const dots = streaming && !hasText
     ? '<span class="chat-typing" aria-hidden="true"><span></span><span></span><span></span></span>'
     : '';
+  const waiting = dots || status ? `<div class="chat-status">${dots}${status}</div>` : '';
   const sources = !streaming && m.citationsJson ? citationsHtml(m.citationsJson, index) : '';
   const acts = streaming ? '' : `
     <span class="chat-msg__acts">
@@ -3960,6 +3966,21 @@ function updateChatMetrics() {
   byId('ps-m-ttft-unit').hidden = !metrics?.ttftMs;
 }
 
+/**
+ * Words for a status chunk of the chat stream: the block of the flow that
+ * started (its own name, else the name of its type) or the tool an agent called.
+ */
+function chatStatusText(raw) {
+  let status;
+  try { status = JSON.parse(raw); } catch { return ''; }
+  if (status?.tool) return chatT('status_tool', { tool: status.tool });
+  if (!status?.type) return '';
+  if (status.label) return status.label;
+  const key = `flows.node_names.${status.type}`;
+  const name = I18n.t(key);
+  return name === key ? status.type : name;
+}
+
 function endChatMeter(meter, chatId, finished) {
   clearInterval(state.chatSampler);
   state.chatSampler = null;
@@ -4044,8 +4065,10 @@ async function sendChatMessage(text) {
             // sends the answer as stored.
             if (body.text) assistant.content = body.text;
             renderChatMessages();
+          } else if (body.kind === 'status') {
+            assistant.status = chatStatusText(body.text);
+            renderChatMessages();
           }
-          // kind === 'status' is informational only.
         },
         onError: (body) => fail(body?.message ?? ''),
         onEnd: (body) => {

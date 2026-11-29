@@ -50,6 +50,9 @@ pub enum CoreToolName {
     /// `core.project_list_sources(project_id)` — the knowledge-source catalog
     /// of a project. Async path (same membership gate as project_search).
     ProjectListSources,
+    /// `core.project_list()` — the projects whose knowledge the run's user may
+    /// read. What lets an agent start from a question instead of a project id.
+    ProjectList,
     /// `core.project_file_summaries(project_id, mode?, count?, offset?, limit?,
     /// source_ids?, file_ids?)` — the stored per-file summaries of a project,
     /// listed, sampled at random, or fetched for given files. Same membership
@@ -143,6 +146,7 @@ impl CoreToolName {
             CoreToolName::AskUser => "core.ask_user",
             CoreToolName::ProjectSearch => "core.project_search",
             CoreToolName::ProjectListSources => "core.project_list_sources",
+            CoreToolName::ProjectList => "core.project_list",
             CoreToolName::ProjectFileSummaries => "core.project_file_summaries",
             CoreToolName::ProjectDigest => "core.project_digest",
             CoreToolName::CaseSave => "core.project_case_save",
@@ -217,6 +221,7 @@ impl CoreToolName {
             self,
             CoreToolName::ProjectSearch
                 | CoreToolName::ProjectListSources
+                | CoreToolName::ProjectList
                 | CoreToolName::ProjectFileSummaries
                 | CoreToolName::ProjectDigest
         )
@@ -292,6 +297,7 @@ impl CoreToolName {
             CoreToolName::AskUser,
             CoreToolName::ProjectSearch,
             CoreToolName::ProjectListSources,
+            CoreToolName::ProjectList,
             CoreToolName::ProjectFileSummaries,
             CoreToolName::ProjectDigest,
             CoreToolName::CaseSave,
@@ -465,8 +471,10 @@ impl CoreToolName {
             },
             CoreToolName::ProjectSearch => LlmToolSpec {
                 name: self.public_name().to_string(),
-                description: "Search the knowledge base of a Project Studio project the \
-                              current user is a member of. Returns the best-matching \
+                description: "Search the knowledge base of Project Studio projects the \
+                              current user may read. Without project_id it searches the \
+                              project of the conversation, or all of the user's projects at \
+                              once when there is none (each hit then names its project). Returns the best-matching \
                               passages with source name, file path, chunk index, score \
                               and a text snippet."
                     .to_string(),
@@ -475,15 +483,20 @@ impl CoreToolName {
                     "properties": {
                         "project_id": {
                             "type": "string",
-                            "description": "Id of the project whose knowledge base to search."
+                            "description": "Id of the project whose knowledge base to search. Omit it in a project chat: the project of the conversation is used."
                         },
-                        "query": {
-                            "type": "string",
-                            "description": "The natural-language search query."
+                        "queries": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "One to six wordings of what you look for, searched \
+                                            in parallel and returned as one list without \
+                                            repeats. Give several at once: the question's own \
+                                            words, the official or legal name of the thing, a \
+                                            provision number, a synonym."
                         },
                         "top_k": {
                             "type": "integer",
-                            "description": "Max passages to return (1-50, default 8)."
+                            "description": "Max passages to return in total (1-50, default 8)."
                         },
                         "source_ids": {
                             "type": "array",
@@ -491,7 +504,7 @@ impl CoreToolName {
                             "description": "Optional: restrict the search to these source ids."
                         }
                     },
-                    "required": ["project_id", "query"]
+                    "required": ["queries"]
                 }),
             },
             CoreToolName::ProjectListSources => LlmToolSpec {
@@ -505,10 +518,21 @@ impl CoreToolName {
                     "properties": {
                         "project_id": {
                             "type": "string",
-                            "description": "Id of the project whose sources to list."
+                            "description": "Id of the project whose sources to list. Omit it in a project chat: the project of the conversation is used."
                         }
-                    },
-                    "required": ["project_id"]
+                    }
+                }),
+            },
+            CoreToolName::ProjectList => LlmToolSpec {
+                name: self.public_name().to_string(),
+                description: "List the Project Studio projects whose knowledge base the \
+                              current user may read (id, name, description). Call it \
+                              first when you do not know which project holds the answer, \
+                              then pass a project id to the other project tools."
+                    .to_string(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {}
                 }),
             },
             CoreToolName::ProjectFileSummaries => LlmToolSpec {
@@ -524,7 +548,7 @@ impl CoreToolName {
                 parameters: serde_json::json!({
                     "type": "object",
                     "properties": {
-                        "project_id": {"type": "string", "description": "Id of the project."},
+                        "project_id": {"type": "string", "description": "Id of the project. Omit it in a project chat: the project of the conversation is used."},
                         "mode": {"type": "string", "enum": ["list", "random"],
                                  "description": "list (default) or random."},
                         "count": {"type": "integer",
@@ -536,8 +560,7 @@ impl CoreToolName {
                                        "description": "Optional: restrict to these sources."},
                         "file_ids": {"type": "array", "items": {"type": "string"},
                                      "description": "Optional: fetch exactly these files."}
-                    },
-                    "required": ["project_id"]
+                    }
                 }),
             },
             CoreToolName::ProjectDigest => LlmToolSpec {
@@ -552,7 +575,7 @@ impl CoreToolName {
                 parameters: serde_json::json!({
                     "type": "object",
                     "properties": {
-                        "project_id": {"type": "string", "description": "Id of the project."},
+                        "project_id": {"type": "string", "description": "Id of the project. Omit it in a project chat: the project of the conversation is used."},
                         "focus": {"type": "string",
                                   "description": "What the digest should concentrate on."},
                         "file_ids": {"type": "array", "items": {"type": "string"}},
@@ -561,8 +584,7 @@ impl CoreToolName {
                                          "description": "Digest this many randomly drawn files."},
                         "max_tokens": {"type": "integer",
                                        "description": "Size of the digest (256-8192, default 3000)."}
-                    },
-                    "required": ["project_id"]
+                    }
                 }),
             },
             CoreToolName::TaskComplete => LlmToolSpec {
@@ -1203,7 +1225,7 @@ impl CoreToolName {
                             "description": "Maximum number of code chunks to return."
                         }
                     },
-                    "required": ["query"]
+                    "required": ["queries"]
                 }),
             },
             CoreToolName::TaskPlan => LlmToolSpec {

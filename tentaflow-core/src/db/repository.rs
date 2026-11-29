@@ -1655,6 +1655,46 @@ pub fn get_model_alias(pool: &DbPool, id: i64) -> Result<Option<DbModelAlias>> {
     Ok(result)
 }
 
+/// Context window, in tokens, the service behind `model` (a model name or an
+/// active alias) was deployed with. Engines name the parameter differently;
+/// the registry's own `context_length` comes next. A cloud provider's service
+/// (`deploy_method = 'external'`) states neither and is counted at
+/// `CLOUD_CONTEXT_TOKENS`. `None` when nothing states a window.
+pub fn model_context_tokens(pool: &DbPool, model: &str) -> Result<Option<u32>> {
+    const WINDOW_PARAMETERS: [&str; 3] = ["max_context_tokens", "ctx_size", "max_model_len"];
+    const CLOUD_CONTEXT_TOKENS: u64 = 262_144;
+    let conn = acquire(pool)?;
+    let target: Option<String> = conn
+        .query_row(
+            "SELECT target_model FROM model_aliases WHERE alias = ?1 AND is_active = 1",
+            [model],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let name = target.as_deref().unwrap_or(model);
+    let row: Option<(Option<i64>, String, String)> = conn
+        .query_row(
+            "SELECT m.context_length, s.config_json, s.deploy_method FROM model_registry m \
+             JOIN services s ON s.id = m.service_id WHERE m.model_name = ?1 \
+             ORDER BY (s.status = 'running') DESC LIMIT 1",
+            [name],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((registered, config_json, deploy_method)) = row else {
+        return Ok(None);
+    };
+    let config: serde_json::Value = serde_json::from_str(&config_json).unwrap_or_default();
+    let deployed = WINDOW_PARAMETERS
+        .iter()
+        .find_map(|key| config.get("parameters")?.get(key)?.as_u64());
+    Ok(deployed
+        .or(registered.and_then(|n| u64::try_from(n).ok()))
+        .or((deploy_method == "external").then_some(CLOUD_CONTEXT_TOKENS))
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n > 0))
+}
+
 /// Resolves an alias to its row. When `caller_addon_id = None` the call is
 /// a system bypass (legacy core paths like routing middleware, TTS router,
 /// teams-bot bootstrap) and the visibility/consumer gate is skipped. When
@@ -20583,6 +20623,46 @@ mod alias_resolve_tests {
     /// Tworzy in-memory DB z pelnym schematem (migracje + seed)
     fn create_test_db() -> DbPool {
         crate::db::init(Path::new(":memory:")).expect("Nie udalo sie utworzyc test DB")
+    }
+
+    #[test]
+    fn model_context_tokens_reads_the_window_the_service_was_deployed_with() {
+        let db = create_test_db();
+        {
+            let conn = acquire(&db).unwrap();
+            for (id, config, registered) in [
+                (1_i64, r#"{"parameters":{"max_context_tokens":32768}}"#, None::<i64>),
+                (2, r#"{"parameters":{"ctx_size":16384}}"#, Some(4096)),
+                (3, r#"{}"#, Some(8192)),
+                (4, r#"{}"#, None),
+                (5, r#"{}"#, None),
+            ] {
+                let method = if id == 5 { "external" } else { "native_embedded" };
+                conn.execute(
+                    "INSERT INTO services (id, engine_id, category, display_name, deploy_method, \
+                     transport, config_json) VALUES (?1, 'e', 'llm', 'd', ?3, 'embedded', ?2)",
+                    rusqlite::params![id, config, method],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO model_registry (service_id, model_name, context_length) \
+                     VALUES (?1, ?2, ?3)",
+                    rusqlite::params![id, format!("m{id}"), registered],
+                )
+                .unwrap();
+            }
+        }
+        create_model_alias_unchecked(&db, "chat", "m1", None, None).unwrap();
+
+        assert_eq!(model_context_tokens(&db, "m1").unwrap(), Some(32768));
+        assert_eq!(model_context_tokens(&db, "chat").unwrap(), Some(32768));
+        // The deployed window wins over what the registry row says.
+        assert_eq!(model_context_tokens(&db, "m2").unwrap(), Some(16384));
+        assert_eq!(model_context_tokens(&db, "m3").unwrap(), Some(8192));
+        assert_eq!(model_context_tokens(&db, "m4").unwrap(), None);
+        // A cloud provider states no window.
+        assert_eq!(model_context_tokens(&db, "m5").unwrap(), Some(262_144));
+        assert_eq!(model_context_tokens(&db, "unknown").unwrap(), None);
     }
 
     #[test]

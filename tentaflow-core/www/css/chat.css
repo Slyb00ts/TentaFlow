@@ -269,6 +269,8 @@
 .chat-msg__acts .tf-btn.tf-btn-icon { width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0; }
 .chat-msg__error { margin-top: 10px; }
 .chat-msg__error .tf-alert { padding: 12px 14px; }
+.chat-status { display: flex; align-items: center; gap: 8px; min-height: 18px; margin-top: 4px; }
+.chat-status__text { font-size: 12px; color: var(--text-2); }
 .chat-typing { display: inline-flex; gap: 4px; align-items: center; }
 .chat-typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-2); animation: chat-typing-dot 1.2s infinite ease-in-out; }
 .chat-typing span:nth-child(2) { animation-delay: .18s; }

@@ -143,6 +143,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
     /// One generation at a time across all models: MLX's memory limit is
     /// process-global, and the per-generation guard measures global memory.
     private let generationLock = NSLock()
+    private let promptCaches = PromptCacheStore()
 
     /// Kontener modelu embeddingow (osobny od LLM — moga wspolistniec).
     /// Ladowany przez `loadModel` gdy katalog ma `1_Pooling/config.json`
@@ -235,6 +236,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
     /// reranker — and leaves every other resident model untouched.
     public func unloadModel(path: String) {
         print("[MLXBridge] Wyladowywanie modelu: \(path)")
+        promptCaches.drop(model: path)
         stateLock.lock()
         llmModels.removeValue(forKey: path)
         if embedderModelPath == path {
@@ -534,7 +536,42 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                         throw MLXContextBudgetExceeded()
                     }
                     let promptCount = tokenIds.count
-                    let inputTokens = MLXArray(tokenIds)
+                    // Caches of earlier prompts count against the same memory
+                    // budget as this generation; they go first when it is tight.
+                    if budgetBytes > 0 {
+                        let snap = MLX.GPU.snapshot()
+                        if (snap.activeMemory + snap.cacheMemory) * 5 > budgetBytes * 4 {
+                            promptCaches.dropAll()
+                            MLX.GPU.clearCache()
+                        }
+                    }
+                    var cache: [any MLXLMCommon.KVCache]
+                    var sharedCount = 0
+                    switch promptCaches.lookup(model: modelPath, tokens: tokenIds) {
+                    case .hit(let stored, let shared):
+                        cache = stored
+                        sharedCount = shared
+                    case .checkpoint(let shared):
+                        // Evaluate the shared beginning alone and keep a copy:
+                        // the next prompt that starts with it continues from
+                        // there instead of from nothing.
+                        cache = try context.model.newCache(parameters: nil)
+                        _ = try TokenIterator(
+                            input: LMInput(tokens: MLXArray(Array(tokenIds[..<shared]))),
+                            model: context.model, cache: cache, processor: nil,
+                            sampler: parameters.sampler())
+                        if cache.first?.offset == shared {
+                            promptCaches.put(
+                                model: modelPath, tokens: Array(tokenIds[..<shared]),
+                                cache: cache.map { $0.copy() })
+                            sharedCount = shared
+                        } else {
+                            cache = try context.model.newCache(parameters: nil)
+                        }
+                    case .miss:
+                        cache = try context.model.newCache(parameters: nil)
+                    }
+                    let inputTokens = MLXArray(Array(tokenIds[sharedCount...]))
                     let input = LMInput(tokens: inputTokens)
 
                     let stopStrings = ["<|im_end|>", "<|endoftext|>", "</s>", "<turn|>"]
@@ -547,14 +584,15 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                     // Licznik wygenerowanych tokenow (perform-scope, jak lastOutput)
                     // — mutowany w @Sendable token-closure, zwracany na koncu.
                     var genCount = 0
+                    let sampler = RecordingSampler(base: parameters.sampler())
                     let processor: LogitProcessor? =
                         outputRules.suppressedTokens.isEmpty
                         ? parameters.processor()
                         : SuppressTokensProcessor(
                             base: parameters.processor(), tokens: outputRules.suppressedTokens)
                     let iterator = try TokenIterator(
-                        input: input, model: context.model, processor: processor,
-                        sampler: parameters.sampler())
+                        input: input, model: context.model, cache: cache, processor: processor,
+                        sampler: sampler)
                     let info = MLXLMCommon.generate(
                         input: input, context: context, iterator: iterator
                     ) { tokens in
@@ -588,7 +626,23 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                         }
                         return tokens.count >= maxTokens ? .stop : .more
                     }
-                    if memExceeded { throw MLXContextBudgetExceeded() }
+                    if memExceeded {
+                        promptCaches.dropAll()
+                        throw MLXContextBudgetExceeded()
+                    }
+                    // The cache now holds the prompt and the answer, and is kept
+                    // as it stands with exactly those tokens: a request that
+                    // continues this exchange starts after them, and one that
+                    // departs earlier rewinds the cache, where its kind allows
+                    // (a sliding-window layer past its window cannot rewind).
+                    // Every sampled token but the last was fed back into the
+                    // cache; the callback above sees fewer (it never gets the
+                    // end-of-turn token), so the sampler is the record.
+                    let fed = sampler.tokens().dropLast()
+                    if (cache.first?.offset ?? 0) == promptCount + fed.count {
+                        promptCaches.put(model: modelPath, tokens: tokenIds + fed, cache: cache)
+                    }
+                    print("[MLXBridge] Prompt cache: \(sharedCount) of \(promptCount) prompt tokens reused")
                     // Realne prędkości faz z MLX: promptTokensPerSecond = prefill,
                     // tokensPerSecond = decode. Dużo dokładniejsze niż wall-clock.
                     return (promptCount, genCount, info.promptTokensPerSecond, info.tokensPerSecond)
@@ -633,6 +687,109 @@ public final class MLXBridgeEngine: @unchecked Sendable {
             return json
         }
         return nil
+    }
+}
+
+/// Remembers what it sampled, so the tokens a cache holds are known exactly.
+private final class RecordingSampler: LogitSampler, @unchecked Sendable {
+    private let base: LogitSampler
+    private var sampled: [MLXArray] = []
+
+    init(base: LogitSampler) { self.base = base }
+
+    func sample(logits: MLXArray) -> MLXArray {
+        let token = base.sample(logits: logits)
+        sampled.append(token)
+        return token
+    }
+
+    func tokens() -> [Int] { sampled.map { $0.item(Int.self) } }
+}
+
+/// Prompt caches kept between generations. A request that starts with the
+/// tokens of an earlier one (the next turn of a conversation, the next step of
+/// an agent's tool loop) evaluates only what follows them. Several are kept per
+/// model because agents with different system prompts take turns on one model
+/// and each has its own prefix.
+private final class PromptCacheStore: @unchecked Sendable {
+    private struct Entry {
+        let tokens: [Int]
+        let cache: [any MLXLMCommon.KVCache]
+    }
+
+    /// Model directory -> entries, most recently used last.
+    private var entries: [String: [Entry]] = [:]
+    private let lock = NSLock()
+    private static let maxEntriesPerModel = 6
+    /// Below this a shared prefix is a chat template's opening, not a context.
+    private static let minSharedTokens = 64
+
+    enum Lookup {
+        /// A copy of a stored cache, holding the first `shared` prompt tokens.
+        case hit(cache: [any MLXLMCommon.KVCache], shared: Int)
+        /// A stored prompt starts with the same `shared` tokens, but its cache
+        /// cannot be rewound to them (a sliding-window layer past its window).
+        /// The caller evaluates those tokens once and stores the result.
+        case checkpoint(shared: Int)
+        case miss
+    }
+
+    /// Finds the stored prompt sharing the longest beginning with `tokens`.
+    /// Entries are never handed out themselves: a generation writes into its
+    /// cache, and the stored one has to stay what its tokens say it is.
+    func lookup(model: String, tokens: [Int]) -> Lookup {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var list = entries[model], !list.isEmpty else { return .miss }
+        var best = (index: -1, shared: 0)
+        for (index, entry) in list.enumerated() {
+            let limit = min(entry.tokens.count, tokens.count)
+            var shared = 0
+            while shared < limit && entry.tokens[shared] == tokens[shared] { shared += 1 }
+            if shared > best.shared { best = (index, shared) }
+        }
+        // The model needs at least one token to evaluate.
+        let shared = min(best.shared, tokens.count - 1)
+        guard best.index >= 0, shared >= Self.minSharedTokens else { return .miss }
+        let entry = list.remove(at: best.index)
+        list.append(entry)
+        entries[model] = list
+        let surplus = entry.tokens.count - shared
+        guard entry.cache.first?.offset == entry.tokens.count else { return .miss }
+        if surplus > 0 && !canTrimPromptCache(entry.cache) { return .checkpoint(shared: shared) }
+        let copy = entry.cache.map { $0.copy() }
+        guard surplus == 0 || trimPromptCache(copy, numTokens: surplus) == surplus else {
+            return .checkpoint(shared: shared)
+        }
+        return .hit(cache: copy, shared: shared)
+    }
+
+    /// Keeps `cache`, which holds exactly `tokens`.
+    func put(model: String, tokens: [Int], cache: [any MLXLMCommon.KVCache]) {
+        lock.lock()
+        defer { lock.unlock() }
+        // A prompt this one continues is covered by it; kept, each turn of a
+        // tool loop would push another agent's prefix out of the store.
+        var list = (entries[model] ?? []).filter { entry in
+            !(entry.tokens.count <= tokens.count && tokens.starts(with: entry.tokens))
+        }
+        list.append(Entry(tokens: tokens, cache: cache))
+        if list.count > Self.maxEntriesPerModel {
+            list.removeFirst(list.count - Self.maxEntriesPerModel)
+        }
+        entries[model] = list
+    }
+
+    func drop(model: String) {
+        lock.lock()
+        entries.removeValue(forKey: model)
+        lock.unlock()
+    }
+
+    func dropAll() {
+        lock.lock()
+        entries.removeAll()
+        lock.unlock()
     }
 }
 

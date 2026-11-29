@@ -5648,6 +5648,7 @@
     "metric_scope": "this conversation",
     "metric_ttft_hint": "Time to the first token of the latest answer in this conversation",
     "metric_avg": "avg <b>{avg}</b> · n=<b>{n}</b>",
+    "status_tool": "Tool: {tool}",
     "tip_title": "Decode speed of this conversation.",
     "tip_body": "Tokens generated per second in the answers of <b>this session only</b> (a window of about 1 s, sampled every second). It is not the throughput of the whole server nor the sum of other users’ traffic — their requests do not change this number.",
     "tip_empty": "Counts tokens per second from this conversation only — it does not add up other users’ traffic. The first measurement appears after the first answer.",

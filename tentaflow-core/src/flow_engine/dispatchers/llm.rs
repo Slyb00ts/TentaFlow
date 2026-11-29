@@ -151,4 +151,10 @@ pub trait LlmDispatcher: Send + Sync {
         &self,
         req: LlmRequest,
     ) -> Result<BoxStream<'static, Result<LlmStreamChunk>>>;
+
+    /// Context window, in tokens, of the model (or alias) a request for
+    /// `model` would reach; `None` when its service states none.
+    async fn context_tokens(&self, _model: &str) -> Option<u32> {
+        None
+    }
 }

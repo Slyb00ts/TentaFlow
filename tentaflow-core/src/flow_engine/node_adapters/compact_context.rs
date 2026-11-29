@@ -40,21 +40,11 @@ use crate::flow_engine::types::{FlowDataType, FlowNode};
 
 const NODE_TYPE: &str = "compact_context";
 
-const DEFAULT_THRESHOLD_PERCENT: u32 = 50;
+/// Compaction rewrites the middle of the conversation, which also throws away
+/// the engine's cached prompt prefix, so it waits until the window is nearly
+/// full; what is left covers the answer and the estimate's error.
+pub const DEFAULT_THRESHOLD_PERCENT: u32 = 80;
 const DEFAULT_PROTECT_LAST_MESSAGES: usize = 4;
-
-/// Conservative chars-per-token estimate for the threshold heuristic. The exact
-/// model context window is resolved by the runtime, not here; phase 7 wires the
-/// real `auto_compact_token_limit`. For now the threshold is a fraction of a
-/// fixed reference window so the block triggers proportionally to conversation
-/// size without a runtime model lookup.
-const CHARS_PER_TOKEN: usize = 4;
-
-/// Reference context window (tokens) the threshold percentage is taken against
-/// until the real per-model window is plumbed (phase 7). 8k tokens is a safe
-/// floor — a conversation that pushes past 50% of it is already large enough to
-/// benefit from compaction regardless of the backing model.
-const REFERENCE_CONTEXT_TOKENS: usize = 8192;
 
 /// Oversized tool-call arguments are truncated to this many chars in phase 1 so
 /// a giant blob the model echoed into a call does not survive compaction.
@@ -165,7 +155,7 @@ impl CompactContextNodeAdapter {
     /// prompts are excluded — they are always preserved and not compactable.
     fn estimated_tokens(messages: &[ChatMessage]) -> usize {
         let chars: usize = messages.iter().map(Self::message_chars).sum();
-        chars / CHARS_PER_TOKEN
+        chars / super::CONTEXT_CHARS_PER_TOKEN
     }
 
     /// Byte size of a message for budgeting: its text plus any tool-call
@@ -181,9 +171,31 @@ impl CompactContextNodeAdapter {
         n
     }
 
-    fn over_threshold(messages: &[ChatMessage], threshold_percent: u32) -> bool {
-        let budget = REFERENCE_CONTEXT_TOKENS * (threshold_percent as usize) / 100;
-        Self::estimated_tokens(messages) > budget
+    fn over_threshold(
+        messages: &[ChatMessage],
+        threshold_percent: u32,
+        window_tokens: usize,
+    ) -> bool {
+        Self::over_threshold_tokens(
+            Self::estimated_tokens(messages),
+            threshold_percent,
+            window_tokens,
+        )
+    }
+
+    /// The window compaction is measured against: the block's own
+    /// `context_tokens`, else what the service behind the conversation's model
+    /// was deployed with.
+    async fn window_tokens(node: &FlowNode, envelope: &FlowEnvelope, ctx: &ExecutionContext) -> usize {
+        if let Some(n) = node
+            .config
+            .get("context_tokens")
+            .and_then(|v| v.as_u64())
+            .filter(|n| *n > 0)
+        {
+            return n as usize;
+        }
+        super::context_window_tokens(envelope, ctx).await
     }
 
     /// Index of the most recent user message, if any — it is always kept in the
@@ -202,7 +214,11 @@ impl CompactContextNodeAdapter {
     /// while still leaving a too-large middle for phase 2. Returns
     /// `(dropped, protected)` both ascending; an empty dropped set means there is
     /// nothing worth compacting.
-    fn plan_split(messages: &[ChatMessage], protect_last: usize) -> (Vec<usize>, Vec<usize>) {
+    fn plan_split(
+        messages: &[ChatMessage],
+        protect_last: usize,
+        window_tokens: usize,
+    ) -> (Vec<usize>, Vec<usize>) {
         let n = messages.len();
         if n == 0 {
             return (Vec::new(), Vec::new());
@@ -214,18 +230,18 @@ impl CompactContextNodeAdapter {
         // start is pushed forward so the middle stays summarisable.
         let mut tail_start = n.saturating_sub(protect_last);
 
-        let tail_budget_tokens = REFERENCE_CONTEXT_TOKENS / 2;
+        let tail_budget_tokens = window_tokens / 2;
         let tail_tokens: usize = messages[tail_start..]
             .iter()
             .map(Self::message_chars)
             .sum::<usize>()
-            / CHARS_PER_TOKEN;
+            / super::CONTEXT_CHARS_PER_TOKEN;
         if tail_tokens > tail_budget_tokens {
             // Shrink from the front of the tail until it fits or only the newest
             // message remains (that one is always kept).
             let mut running = tail_tokens;
             while tail_start < n - 1 && running > tail_budget_tokens {
-                running -= Self::message_chars(&messages[tail_start]) / CHARS_PER_TOKEN;
+                running -= Self::message_chars(&messages[tail_start]) / super::CONTEXT_CHARS_PER_TOKEN;
                 tail_start += 1;
             }
         }
@@ -431,13 +447,14 @@ impl NodeAdapter for CompactContextNodeAdapter {
         }
 
         // Below the threshold: pure passthrough — no work, no mutation.
-        if !Self::over_threshold(&out.context.messages, threshold) {
+        let window = Self::window_tokens(node, envelope, ctx).await;
+        if !Self::over_threshold(&out.context.messages, threshold, window) {
             return Ok(out);
         }
 
         let before_tokens = Self::estimated_tokens(&out.context.messages);
 
-        let (dropped, protected) = Self::plan_split(&out.context.messages, protect_last);
+        let (dropped, protected) = Self::plan_split(&out.context.messages, protect_last, window);
         // Nothing to drop (conversation shorter than the protected window even
         // though the byte estimate tripped): leave it untouched.
         if dropped.is_empty() {
@@ -464,10 +481,10 @@ impl NodeAdapter for CompactContextNodeAdapter {
                 .iter()
                 .map(|&i| Self::message_chars(&out.context.messages[i]))
                 .sum::<usize>()
-                / CHARS_PER_TOKEN;
+                / super::CONTEXT_CHARS_PER_TOKEN;
         let mut rebuilt: Vec<ChatMessage> = Vec::with_capacity(pruned.len() + protected.len() + 1);
 
-        if !Self::over_threshold_tokens(pruned_tokens, threshold) {
+        if !Self::over_threshold_tokens(pruned_tokens, threshold, window) {
             rebuilt.extend(pruned);
             for &i in &protected {
                 rebuilt.push(out.context.messages[i].clone());
@@ -579,9 +596,8 @@ impl NodeAdapter for CompactContextNodeAdapter {
 
 impl CompactContextNodeAdapter {
     /// Threshold check against a precomputed token count (phase-1 early exit).
-    fn over_threshold_tokens(tokens: usize, threshold_percent: u32) -> bool {
-        let budget = REFERENCE_CONTEXT_TOKENS * (threshold_percent as usize) / 100;
-        tokens > budget
+    fn over_threshold_tokens(tokens: usize, threshold_percent: u32, window_tokens: usize) -> bool {
+        tokens > window_tokens * (threshold_percent as usize) / 100
     }
 
     /// Records the savings of a completed compaction and applies the
@@ -648,6 +664,11 @@ mod tests {
 
     #[async_trait]
     impl LlmDispatcher for RecordingLlm {
+        /// The conversations below are sized against a small window.
+        async fn context_tokens(&self, _model: &str) -> Option<u32> {
+            Some(8192)
+        }
+
         async fn execute_chat(&self, req: Req) -> Result<LlmResponse> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             *self.last_system.lock().unwrap() = req.messages[0].text_or_default();
@@ -879,7 +900,7 @@ mod tests {
         // protect_last=1 would start the tail on index 5 (a Tool message) — the
         // boundary aligner must pull its assistant (index 4) into the tail, and
         // the recent-user rule must pull index 3 in too.
-        let (dropped, protected) = CompactContextNodeAdapter::plan_split(&messages, 1);
+        let (dropped, protected) = CompactContextNodeAdapter::plan_split(&messages, 1, 8192);
         // Tail must begin no later than the recent user (3) and on a non-tool.
         assert_eq!(*protected.first().unwrap(), 3);
         assert_ne!(messages[*protected.first().unwrap()].role, ChatRole::Tool);

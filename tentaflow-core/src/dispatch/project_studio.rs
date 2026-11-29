@@ -4804,7 +4804,9 @@ fn settings_get_v1(ctx: &HandlerContext, project_id: &str) -> Result<MessageBody
         let flows = rag_settings::selectable_flows(&ctx.state.db, kind)
             .map_err(|e| db_error("settings_flows", e))?;
         flow_options.extend(flows.into_iter().map(|flow| ProjectFlowOption {
-            is_factory: crate::db::seed::is_factory_flow(&flow.id),
+            // The flow a project follows when it chooses none. Another factory
+            // flow of the same kind is a choice like any user flow.
+            is_factory: flow.id == kind.factory_flow_id(),
             flow_id: flow.id,
             name: flow.name,
             kind: kind.wire_name().to_string(),
@@ -14131,6 +14133,7 @@ mod tests {
                     &project.org_id,
                     &project.project_id,
                     &[0.1, 0.2, 0.3],
+                    None,
                     &[],
                     10
                 )

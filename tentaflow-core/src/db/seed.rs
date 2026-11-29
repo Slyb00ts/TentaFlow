@@ -118,12 +118,14 @@ pub const MEETING_BOT_FLOW_JSON: &str = factory_chat_graph!(
 
 /// Factory flows: user-editable (`is_system=0`) but never deletable, and
 /// restorable to the canonical graph via `factory_flow_json`.
-pub const FACTORY_FLOW_IDS: [&str; 5] = [
+pub const FACTORY_FLOW_IDS: [&str; 7] = [
     DEFAULT_CHAT_FLOW_ID,
     MEETING_BOT_FLOW_ID,
     RAG_INGEST_FLOW_ID,
     RAG_QUERY_FLOW_ID,
+    RAG_AGENTIC_FLOW_ID,
     RAG_AGENT_CALL_FLOW_ID,
+    RAG_TOOL_AGENT_FLOW_ID,
 ];
 
 pub fn is_factory_flow(id: &str) -> bool {
@@ -137,6 +139,7 @@ pub fn factory_flow_json(id: &str) -> Option<std::borrow::Cow<'static, str>> {
         DEFAULT_CHAT_FLOW_ID => Some(Cow::Borrowed(DEFAULT_CHAT_FLOW_JSON)),
         MEETING_BOT_FLOW_ID => Some(Cow::Borrowed(MEETING_BOT_FLOW_JSON)),
         RAG_AGENT_CALL_FLOW_ID => Some(Cow::Owned(rag_agent_call_flow_json())),
+        RAG_TOOL_AGENT_FLOW_ID => Some(Cow::Owned(rag_tool_agent_flow_json())),
         _ => PLATFORM_RAG_FLOWS
             .iter()
             .find(|flow| flow.0 == id)
@@ -428,7 +431,7 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
     })
     .to_string();
     let compact_context_default = serde_json::json!({
-        "threshold_percent": 50,
+        "threshold_percent": 80,
         "protect_last_messages": 4,
         "summary_model": "",
         "summary_system_prompt": SUMMARY_SYSTEM_PROMPT,
@@ -627,9 +630,9 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             "service",
             "Wykonanie narzędzi",
             "Wykonuje wywołania narzędzi z ostatniej odpowiedzi modelu (core.* + narzędzia addonów); brak wywołań kończy pętlę agenta",
-            r#"{"max_result_chars":16000,"max_tool_calls_per_iteration":16}"#,
+            r#"{"max_tool_calls_per_iteration":16}"#,
             "wrench",
-            r#"{"properties":{"max_result_chars":{"type":"integer","title":"Maks. znaków wyniku","minimum":256,"maximum":131072,"default":16000,"description":"Przycinanie środka (middle-out) zbyt długich wyników narzędzi"},"max_tool_calls_per_iteration":{"type":"integer","title":"Maks. wywołań na iterację","minimum":1,"maximum":64,"default":16}},"order":["max_result_chars","max_tool_calls_per_iteration"]}"#,
+            r#"{"properties":{"max_result_chars":{"type":"integer","title":"Maks. znaków wyniku","minimum":256,"maximum":131072,"description":"Przycinanie środka (middle-out) zbyt długich wyników narzędzi. Puste: limit wynika z okna kontekstu modelu (wyniki jednej tury dzielą połowę okna, jeden wynik najwyżej ćwierć)"},"max_tool_calls_per_iteration":{"type":"integer","title":"Maks. wywołań na iterację","minimum":1,"maximum":64,"default":16}},"order":["max_result_chars","max_tool_calls_per_iteration"]}"#,
         ),
         (
             "subflow",
@@ -683,7 +686,7 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             "Poniżej progu przepuszcza; powyżej streszcza środek rozmowy jednym wywołaniem LLM, chroniąc system prompt i najnowsze wiadomości (pełna dwufazowa kompakcja Hermes w fazie 7)",
             compact_context_default.as_str(),
             "minimize-2",
-            r#"{"properties":{"threshold_percent":{"type":"integer","title":"Próg (% okna)","minimum":1,"maximum":100,"default":50,"description":"Powyżej tego udziału okna kontekstu uruchamia kompakcję"},"protect_last_messages":{"type":"integer","title":"Chroń ostatnie N wiadomości","minimum":0,"maximum":50,"default":4},"summary_model":{"type":"string","title":"Model streszczający","description":"Puste = model agenta","dynamic_enum":{"source":"models","category":"llm"}},"summary_system_prompt":{"type":"string","title":"System prompt streszczenia","format":"textarea","description":"Faza 2 (pierwsze streszczenie środka rozmowy); puste = wbudowany domyślny"},"update_system_prompt":{"type":"string","title":"System prompt aktualizacji","format":"textarea","description":"Re-kompakcja: aktualizuje poprzednie streszczenie w miejscu; puste = wbudowany domyślny"},"summary_prefix":{"type":"string","title":"Prefiks streszczenia","format":"textarea","description":"Marker referencyjny przed wstrzykniętym streszczeniem; puste = wbudowany domyślny"},"summary_suffix":{"type":"string","title":"Sufiks streszczenia","format":"textarea","description":"Marker zamykający blok streszczenia; puste = wbudowany domyślny"}},"order":["threshold_percent","protect_last_messages","summary_model","summary_system_prompt","update_system_prompt","summary_prefix","summary_suffix"]}"#,
+            r#"{"properties":{"threshold_percent":{"type":"integer","title":"Próg (% okna)","minimum":1,"maximum":100,"default":80,"description":"Powyżej tego udziału okna kontekstu uruchamia kompakcję"},"protect_last_messages":{"type":"integer","title":"Chroń ostatnie N wiadomości","minimum":0,"maximum":50,"default":4},"summary_model":{"type":"string","title":"Model streszczający","description":"Puste = model agenta","dynamic_enum":{"source":"models","category":"llm"}},"summary_system_prompt":{"type":"string","title":"System prompt streszczenia","format":"textarea","description":"Faza 2 (pierwsze streszczenie środka rozmowy); puste = wbudowany domyślny"},"update_system_prompt":{"type":"string","title":"System prompt aktualizacji","format":"textarea","description":"Re-kompakcja: aktualizuje poprzednie streszczenie w miejscu; puste = wbudowany domyślny"},"summary_prefix":{"type":"string","title":"Prefiks streszczenia","format":"textarea","description":"Marker referencyjny przed wstrzykniętym streszczeniem; puste = wbudowany domyślny"},"summary_suffix":{"type":"string","title":"Sufiks streszczenia","format":"textarea","description":"Marker zamykający blok streszczenia; puste = wbudowany domyślny"}},"order":["threshold_percent","protect_last_messages","summary_model","summary_system_prompt","update_system_prompt","summary_prefix","summary_suffix"]}"#,
         ),
         (
             "spawn",
@@ -1581,6 +1584,13 @@ const PLATFORM_RAG_FLOWS: &[(&str, &str, &str, &str, &str)] = &[
         "RAG — wyszukiwanie i odpowiedź",
         include_str!("../../flows/rag/query.flow.json"),
     ),
+    (
+        RAG_AGENTIC_FLOW_ID,
+        "core:rag-agentic",
+        "chat",
+        "RAG — wyszukiwanie przez agenta",
+        include_str!("../../flows/rag/agentic.flow.json"),
+    ),
 ];
 
 /// Id of the pristine graph a factory flow was last seeded from, kept as a
@@ -1976,7 +1986,7 @@ pub fn agent_run_flow_json() -> String {
             {"id": "k1", "type": "compact_context", "position": {"x": 1080, "y": 0},
              "region": "agent_turn",
              "config": {
-                 "threshold_percent": 50,
+                 "threshold_percent": 80,
                  "protect_last_messages": 4,
                  "summary_model": "",
                  "loop_max_iterations": 25,
@@ -2001,11 +2011,7 @@ pub fn agent_run_flow_json() -> String {
                         "timeout_secs": 1800}},
             {"id": "x1", "type": "tool_exec", "position": {"x": 1800, "y": 0},
              "region": "agent_turn",
-             // 16000 was sized for tools that hand back raw documents. A research
-             // result is already condensed, and the whole conversation is
-             // re-prefilled every iteration, so an oversized cap is paid for on
-             // every turn that follows it.
-             "config": {"max_result_chars": 6000, "max_tool_calls_per_iteration": 8}},
+             "config": {"max_tool_calls_per_iteration": 8}},
             {"id": "p1", "type": "persist_turn", "position": {"x": 2160, "y": 200}, "config": {}},
             {"id": "o1", "type": "output", "position": {"x": 2520, "y": 0},
              "config": {"mode": "stream"}}
@@ -2053,6 +2059,29 @@ fn cli_agent_run_flow_json() -> String {
 /// agent (its prompt, model and limits), with no history, tools or run row.
 /// The RAG agents point at it through `agents.flow_id`.
 pub const RAG_AGENT_CALL_FLOW_ID: &str = "00000000-0000-4000-8000-000000000081";
+
+/// Harness of a RAG agent that works with tools: the `agent_turn` loop of
+/// "Agent Run" without the session history and the turn record, which belong
+/// to the chat that called the search flow.
+pub const RAG_TOOL_AGENT_FLOW_ID: &str = "00000000-0000-4000-8000-000000000082";
+
+/// The search flow in which an agent gathers the fragments.
+pub const RAG_AGENTIC_FLOW_ID: &str = "00000000-0000-4000-8000-000000000053";
+
+pub const RAG_RESEARCH_AGENT_ID: &str = "00000000-0000-4000-8000-00000000009a";
+
+/// What the research agent may call: every one of them reads the project the
+/// run was started in, as the user who asked.
+const RAG_RESEARCH_AGENT_TOOLS: &str = r#"["core.project_search","core.project_list_sources","core.project_file_summaries","core.project_digest"]"#;
+
+const RAG_RESEARCH_AGENT_PROMPT: &str = "Jesteś badaczem RAG. Dostajesz pytanie użytkownika do bazy dokumentów projektu oraz fragmenty, które znalazło zwykłe wyszukiwanie samym pytaniem. NIE odpowiadasz na pytanie — dokładasz fragmenty, których brakuje, a odpowiedź napisze z nich inny agent. Fragmenty już znalezione są zachowane; nie szukaj ich drugi raz. Twoim jedynym źródłem są narzędzia.\n\
+Jak pracujesz:\n\
+1. Oceń, czy podane fragmenty zawierają WPROST wszystko, o co pyta pytanie (każdą liczbę, datę, nazwę, każdą część pytania złożonego). Jeśli tak — skończ bez wyszukiwania. Jeśli czegoś brakuje albo masz wątpliwość, wywołaj core.project_search JEDEN raz z listą `queries` zawierającą 3–5 RÓŻNYCH sformułowań tego, czego szukasz: słowa pytania, nazwa urzędowa albo prawnicza tej rzeczy, możliwy numer przepisu, synonim, sama szukana wielkość (np. „stawka”, „termin”, „kwota”). Każde sformułowanie ze słów, jakie mogą stać w dokumencie, bez zaimków i odwołań do rozmowy. Wyszukiwania idą równolegle i wracają jako jedna lista. Parametru project_id nie podawaj.\n\
+2. Przeczytaj zwrócone fragmenty. Dokument może nazywać rzecz inaczej niż pytanie. Gdy fragmenty nie zawierają odpowiedzi, wywołaj wyszukiwanie ponownie z NOWYMI sformułowaniami — także ze słów, które właśnie zobaczyłeś we fragmentach. Gdy fragment odsyła do innego miejsca dokumentu (artykuł, paragraf, punkt, załącznik), wyszukaj to miejsce po jego oznaczeniu.\n\
+3. Pytanie złożone (porównanie, wyliczenie, „co się zmieniło”, kilka informacji naraz): w liście `queries` daj sformułowania dla każdej potrzebnej informacji osobno.\n\
+4. Pytanie o cały zbiór albo całe dokumenty (jakie są dokumenty, o czym są, o co można tu zapytać, streszczenie, najważniejsze zmiany, porównanie plików): wywołaj core.project_digest, a gdy potrzeba szczegółów pliku — core.project_file_summaries. Samo wyszukiwanie nie daje obrazu całości.\n\
+5. Nie powtarzaj sformułowań, których już użyłeś. Skończ, gdy fragmenty pokrywają pytanie albo gdy dwa kolejne wywołania z nowymi sformułowaniami nie przyniosły niczego nowego.\n\
+Gdy kończysz, odpowiedz jednym słowem: GOTOWE. Niczego nie streszczaj ani nie wyjaśniaj — odpowiedź pisze kto inny, a każde twoje słowo wydłuża czekanie użytkownika.";
 
 /// Fixed UUIDs of the RAG agents the platform search flow pins.
 pub const RAG_JUDGE_AGENT_ID: &str = "00000000-0000-4000-8000-000000000090";
@@ -2104,6 +2133,65 @@ fn rag_agent_call_flow_json() -> String {
             {"from_node": "t1", "to_node": "c0", "from_port": "text", "data_type": "text"},
             {"from_node": "c0", "to_node": "m1", "to_port": "in"},
             {"from_node": "m1", "to_node": "o1", "from_port": "stream", "to_port": "text"}
+        ]
+    })
+    .to_string()
+}
+
+/// trigger → agent_context → [compact_context → llm(tools) → tool_exec ↺] →
+/// output. The model comes from the agent, or from the caller's project model
+/// when the agent names none; a search result is a handful of whole fragments,
+/// so the result cap is the size of one such result.
+fn rag_tool_agent_flow_json() -> String {
+    use crate::flow_engine::node_adapters::agent_context::{
+        DELEGATED_RESULTS_TEMPLATE, SKILLS_TEMPLATE,
+    };
+    use crate::flow_engine::node_adapters::compact_context::{
+        SUMMARY_PREFIX, SUMMARY_SUFFIX, SUMMARY_SYSTEM_PROMPT, UPDATE_SYSTEM_PROMPT,
+    };
+    serde_json::json!({
+        "nodes": [
+            {"id": "t1", "type": "trigger", "position": {"x": 0, "y": 0}, "config": {}},
+            {"id": "c0", "type": "agent_context", "position": {"x": 360, "y": 0},
+             "config": {
+                 "agent_id": "",
+                 "from_vars": true,
+                 "model_meta_key": PROJECT_MODEL_META,
+                 "model_fallback": "rag-llm",
+                 "track_run": false,
+                 "skills_template": SKILLS_TEMPLATE,
+                 "anti_injection_note": RAG_ANTI_INJECTION_NOTE,
+                 "delegated_results_template": DELEGATED_RESULTS_TEMPLATE
+             }},
+            {"id": "k1", "type": "compact_context", "position": {"x": 720, "y": 0},
+             "region": "agent_turn",
+             "config": {
+                 "threshold_percent": 70,
+                 "protect_last_messages": 4,
+                 "summary_model": "",
+                 "loop_max_iterations": 6,
+                 "loop_final_pass": true,
+                 "summary_system_prompt": SUMMARY_SYSTEM_PROMPT,
+                 "update_system_prompt": UPDATE_SYSTEM_PROMPT,
+                 "summary_prefix": SUMMARY_PREFIX,
+                 "summary_suffix": SUMMARY_SUFFIX
+             }},
+            {"id": "m1", "type": "llm", "position": {"x": 1080, "y": 200},
+             "region": "agent_turn",
+             "config": {"model": "", "stream": true, "timeout_secs": 1800}},
+            {"id": "x1", "type": "tool_exec", "position": {"x": 1440, "y": 0},
+             "region": "agent_turn",
+             "config": {"max_tool_calls_per_iteration": 4}},
+            {"id": "o1", "type": "output", "position": {"x": 1800, "y": 0},
+             "config": {"mode": "stream"}}
+        ],
+        "edges": [
+            {"from_node": "t1", "to_node": "c0", "from_port": "text", "data_type": "text"},
+            {"from_node": "c0", "to_node": "k1"},
+            {"from_node": "k1", "to_node": "m1", "to_port": "in"},
+            {"from_node": "m1", "to_node": "x1", "from_port": "full"},
+            {"from_node": "x1", "to_node": "k1", "kind": "loop_back"},
+            {"from_node": "x1", "to_node": "o1", "from_port": "stream", "to_port": "text"}
         ]
     })
     .to_string()
@@ -2343,6 +2431,24 @@ fn seed_rag_agents(conn: &Connection) -> Result<()> {
             debug!("Utworzono agenta RAG: {}", display_name);
         }
     }
+
+    // The one RAG agent that works in a loop with tools, on its own harness.
+    conn.execute(
+        "INSERT INTO agents \
+            (id, name, display_name, description, system_prompt, model, tools_json, \
+             skills_json, params_json, max_iterations, timeout_secs, max_subagents, \
+             max_spawn_depth, flow_id, routable, is_enabled) \
+         SELECT ?1, 'rag-badacz', 'RAG Badacz', ?2, ?3, NULL, ?4, '{}', \
+                '{\"temperature\":0,\"max_tokens\":256}', 3, 1800, 0, 1, ?5, 0, 1 \
+         WHERE NOT EXISTS (SELECT 1 FROM agents WHERE id = ?1 OR name = 'rag-badacz')",
+        rusqlite::params![
+            RAG_RESEARCH_AGENT_ID,
+            "Zbiera fragmenty do odpowiedzi w przepływie „RAG — wyszukiwanie przez agenta”: sam układa zapytania, wywołuje wyszukiwanie w bazie projektu tyle razy, ile potrzebuje, i sięga po streszczenia plików. Nie pisze odpowiedzi.",
+            RAG_RESEARCH_AGENT_PROMPT,
+            RAG_RESEARCH_AGENT_TOOLS,
+            RAG_TOOL_AGENT_FLOW_ID
+        ],
+    )?;
     Ok(())
 }
 
@@ -2396,6 +2502,15 @@ fn seed_harness_flows(conn: &Connection) -> Result<()> {
         None,
         None,
         &rag_agent_call_flow_json(),
+    )?;
+    seed_factory_flow(
+        conn,
+        RAG_TOOL_AGENT_FLOW_ID,
+        "RAG — agent z narzędziami",
+        "Pętla agenta z narzędziami: trigger -> agent_context -> [kompakcja -> llm z narzędziami -> wykonanie narzędzi] -> output. Bez historii rozmowy i zapisu tury — te należą do czatu, który wywołał przepływ. Model bierze z agenta, a gdy agent go nie ma — z projektu wywołującego. Flow agenta „RAG Badacz” (agents.flow_id).",
+        None,
+        None,
+        &rag_tool_agent_flow_json(),
     )?;
 
     Ok(())
@@ -2460,7 +2575,7 @@ fn code_harness_prefix_nodes() -> Vec<serde_json::Value> {
         serde_json::json!({"id": "k1", "type": "compact_context", "position": grid_position(4),
         "region": "code_turn",
         "config": {
-            "threshold_percent": 50,
+            "threshold_percent": 80,
             "protect_last_messages": 4,
             "summary_model": "",
             "loop_max_iterations": 25,
@@ -2477,7 +2592,7 @@ fn code_harness_prefix_nodes() -> Vec<serde_json::Value> {
             "config": {"model": "", "temperature": 0.2, "stream": true}}),
         serde_json::json!({"id": "x1", "type": "tool_exec", "position": grid_position(6),
             "region": "code_turn",
-            "config": {"max_result_chars": 16000, "max_tool_calls_per_iteration": 16}}),
+            "config": {"max_tool_calls_per_iteration": 16}}),
     ]
 }
 
@@ -3999,9 +4114,10 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM flows", [], |r| r.get(0))
             .unwrap();
         assert_eq!(
-            total, 9,
-            "oczekiwane 9 flow (Default Chat + Meeting Bot + Camera Analysis + Agent Run \
-             + CLI Agent Run + RAG agent call + Code Harness + RAG ingest/query), jest {}",
+            total, 11,
+            "oczekiwane 11 flow (Default Chat + Meeting Bot + Camera Analysis + Agent Run \
+             + CLI Agent Run + RAG agent call + RAG tool agent + Code Harness \
+             + RAG ingest/query/agentic), jest {}",
             total
         );
 
@@ -4044,8 +4160,10 @@ mod tests {
                 "Code Harness".to_string(),
                 "Default Chat".to_string(),
                 "Meeting Bot".to_string(),
+                "RAG — agent z narzędziami".to_string(),
                 "RAG — wrzucanie dokumentu".to_string(),
                 "RAG — wyszukiwanie i odpowiedź".to_string(),
+                "RAG — wyszukiwanie przez agenta".to_string(),
                 "RAG — wywołanie agenta".to_string(),
             ]
         );
@@ -4482,6 +4600,7 @@ mod tests {
                 "generator-ui",
                 "generator-unit",
                 "rag-arbiter-konfliktow",
+                "rag-badacz",
                 "rag-czytnik-stron",
                 "rag-ekstraktor-encji",
                 "rag-ekstraktor-grafu",
@@ -4619,7 +4738,7 @@ mod tests {
         let flow_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM flows", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(flow_count, 9, "ponowny seed nie duplikuje flow");
+        assert_eq!(flow_count, 11, "ponowny seed nie duplikuje flow");
 
         let agent_count: i64 = conn
             .query_row(
@@ -4650,13 +4769,13 @@ mod tests {
         // Ponowny seed (jak przy kolejnym starcie) — nie moze wybuchnac.
         super::seed_default_flows(&conn).expect("ponowny seed po rename nie moze sie wywrocic");
 
-        // Nadal 9 flow (Default Chat zmieniony + Camera Analysis + Agent Run +
+        // Nadal 11 flow (Default Chat zmieniony + Camera Analysis + Agent Run +
         // CLI Agent Run + RAG agent call + Code Harness + dwa RAG z db::init), bez duplikatu
         // Default Chat: kanoniczny id zachowany, nazwa nie nadpisana.
         let total: i64 = conn
             .query_row("SELECT COUNT(*) FROM flows", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(total, 9, "rename nie moze tworzyc drugiego flow");
+        assert_eq!(total, 11, "rename nie moze tworzyc drugiego flow");
         let name: String = conn
             .query_row(
                 "SELECT name FROM flows WHERE id = ?1",

@@ -114,7 +114,7 @@ impl ProjectKnowledgeNodeAdapter {
             .embeddings
             .embed(EmbeddingsRequest {
                 model: ingest::EMBEDDINGS_ALIAS.to_string(),
-                inputs: vec![query],
+                inputs: vec![query.clone()],
                 dimensions: None,
                 encoding_format: None,
                 user: None,
@@ -142,6 +142,7 @@ impl ProjectKnowledgeNodeAdapter {
             &org,
             project_id,
             &query_vec,
+            Some(&query),
             &source_ids,
             top_k,
         )?;
@@ -635,7 +636,7 @@ mod tests {
             let vectors = crate::services::vector_namespace_manager(&state.db);
             seed_passage(&vectors, "org-1", &project_id, "PRIVATE-ADAPTER-PASSAGE");
             assert_eq!(
-                knowledge::search(&vectors, "org-1", &project_id, &[0.1, 0.2, 0.3], &[], 10)
+                knowledge::search(&vectors, "org-1", &project_id, &[0.1, 0.2, 0.3], None, &[], 10)
                     .expect("positive retrieval")
                     .len(),
                 1

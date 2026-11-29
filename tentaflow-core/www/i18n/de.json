@@ -5040,6 +5040,7 @@
     "metric_scope": "diese Unterhaltung",
     "metric_ttft_hint": "Zeit bis zum ersten Token der letzten Antwort in dieser Unterhaltung",
     "metric_avg": "Ø <b>{avg}</b> · n=<b>{n}</b>",
+    "status_tool": "Werkzeug: {tool}",
     "tip_title": "Decode-Geschwindigkeit dieser Unterhaltung.",
     "tip_body": "Pro Sekunde erzeugte Tokens in den Antworten <b>nur dieser Sitzung</b> (Fenster von etwa 1 s, Stichprobe jede Sekunde). Das ist weder der Durchsatz des gesamten Servers noch die Summe des Datenverkehrs anderer Nutzer — deren Anfragen ändern diese Zahl nicht.",
     "tip_empty": "Zählt Tokens pro Sekunde nur aus dieser Unterhaltung — der Datenverkehr anderer Nutzer wird nicht addiert. Die erste Messung erscheint nach der ersten Antwort.",

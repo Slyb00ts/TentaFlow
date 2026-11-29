@@ -1946,6 +1946,80 @@ inventory::submit! {
 /// its agents use when they name none. Both come from the project's settings
 /// (`rag_settings`); a project that set neither runs the factory search flow on
 /// the alias that flow falls back to.
+/// Stops a helper task when the handler that started it returns, on every path.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// What the chat may say about one block of the search flow: its type, and a
+/// name when the flow or the block's agent gives one.
+struct ChatFlowStep {
+    node_type: String,
+    label: Option<String>,
+}
+
+/// Blocks of the flow a project chat runs, by node id. Blocks of nested flows
+/// (an agent's own loop) are absent, so their steps stay out of the chat.
+fn chat_flow_steps(
+    db: &crate::db::DbPool,
+    flow_id: &str,
+) -> std::collections::HashMap<String, ChatFlowStep> {
+    let Ok(Some(flow)) = crate::db::repository::get_flow(db, flow_id) else {
+        return Default::default();
+    };
+    let Ok(graph) = serde_json::from_str::<crate::flow_engine::types::FlowDefinition>(&flow.flow_json)
+    else {
+        return Default::default();
+    };
+    graph
+        .nodes
+        .into_iter()
+        .map(|node| {
+            let agent_name = || {
+                let id = node.config.get("agent_id")?.as_str()?;
+                let agent = crate::db::repository::get_agent(db, id).ok()??;
+                Some(agent.display_name.filter(|n| !n.is_empty()).unwrap_or(agent.name))
+            };
+            let label = node.label.clone().filter(|l| !l.is_empty()).or_else(agent_name);
+            (
+                node.id,
+                ChatFlowStep {
+                    node_type: node.node_type,
+                    label,
+                },
+            )
+        })
+        .collect()
+}
+
+/// The status line a progress event becomes in the chat, as JSON: a block of
+/// the flow that started (`type`, optional `label`) or a tool an agent called
+/// (`tool`). Blocks that only move data in and out say nothing.
+fn chat_status(
+    event: &crate::flow_engine::dispatchers::ProgressEvent,
+    steps: &std::collections::HashMap<String, ChatFlowStep>,
+) -> Option<String> {
+    use crate::flow_engine::dispatchers::ProgressEvent;
+    const SILENT: [&str; 4] = ["trigger", "output", "flow_result", "condition"];
+    match event {
+        ProgressEvent::NodeStarted { node_id, .. } => {
+            let step = steps.get(node_id)?;
+            if SILENT.contains(&step.node_type.as_str()) {
+                return None;
+            }
+            Some(serde_json::json!({"type": step.node_type, "label": step.label}).to_string())
+        }
+        ProgressEvent::ToolCallStarted { name, .. } => {
+            Some(serde_json::json!({"tool": name}).to_string())
+        }
+        _ => None,
+    }
+}
+
 fn project_chat_target(project_id: &str) -> Option<(String, Option<String>)> {
     use crate::project_studio::rag_settings::{self, RagFlowKind};
     let pool = crate::project_studio::project_db::open(project_id).ok()?;
@@ -2185,6 +2259,47 @@ fn project_studio_chat_stream_handler(
         // Without a sink the run publishes nothing and never reaches the event
         // log; it records under a scope of its own, not the chat's session id.
         meta.record_to_event_log();
+        // The reader watches the same events the log keeps: which step of the
+        // flow runs now is what the chat shows while no text has arrived.
+        let mut progress = crate::flow_engine::progress_broker::global_broker()
+            .subscribe(&meta.progress_scope());
+        let steps = {
+            let db = db.clone();
+            let flow_id = search_flow_id.clone();
+            tokio::task::spawn_blocking(move || chat_flow_steps(&db, &flow_id))
+                .await
+                .unwrap_or_default()
+        };
+        // A task of its own: the blocks before the answer run inside the
+        // dispatch call below, long before the first token is read here.
+        let status_task = {
+            let sub = sub.clone();
+            let chat_id = chat_id.clone();
+            tokio::spawn(async move {
+                use tokio::sync::broadcast::error::RecvError;
+                loop {
+                    let status = match progress.recv().await {
+                        Ok(stamped) => chat_status(&stamped.event, &steps),
+                        Err(RecvError::Lagged(_)) => None,
+                        Err(RecvError::Closed) => return,
+                    };
+                    let Some(text) = status else { continue };
+                    let chunk = ProjectStudioPayload::ChatStreamChunk {
+                        chat_id: chat_id.clone(),
+                        kind: "status".into(),
+                        text,
+                        citations_json: String::new(),
+                    };
+                    if push_chunk_async(&sub, MessageBody::ProjectStudioBody(chunk))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            })
+        };
+        let _status_guard = AbortOnDrop(status_task);
 
         let dispatch = fd
             .dispatch_by_flow_id_streaming(

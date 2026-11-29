@@ -202,6 +202,13 @@ fn llm_response_to_chat_response(response: &LlmResponse, model: &str) -> ChatCom
 
 #[async_trait]
 impl LlmDispatcher for LlmDispatcherImpl {
+    async fn context_tokens(&self, model: &str) -> Option<u32> {
+        let db = self.db.as_ref()?;
+        crate::db::repository::model_context_tokens(db, model)
+            .ok()
+            .flatten()
+    }
+
     async fn execute_chat(&self, req: LlmRequest) -> Result<LlmResponse> {
         let cancel = req.cancel_token.clone();
         let deadline = req.deadline;

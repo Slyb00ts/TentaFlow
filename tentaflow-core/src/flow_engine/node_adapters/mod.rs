@@ -251,6 +251,30 @@ pub(crate) fn setting_usize(
         .unwrap_or(default)
 }
 
+/// Chars-per-token estimate for context budgets. Deliberately low: Polish prose
+/// measured 2.6 chars per token on Gemma, and an estimate that undercounts lets
+/// a conversation overrun the window before anything reacts.
+pub(crate) const CONTEXT_CHARS_PER_TOKEN: usize = 3;
+
+/// Window assumed for a local model whose service states none.
+const UNKNOWN_CONTEXT_TOKENS: usize = 32_768;
+
+/// Context window, in tokens, of the model the envelope's conversation runs on.
+pub(crate) async fn context_window_tokens(
+    envelope: &crate::flow_engine::envelope::FlowEnvelope,
+    ctx: &crate::flow_engine::node_adapter::ExecutionContext,
+) -> usize {
+    let model = envelope
+        .meta
+        .get("model")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    match ctx.llm.context_tokens(model).await {
+        Some(n) if n > 0 => n as usize,
+        _ => UNKNOWN_CONTEXT_TOKENS,
+    }
+}
+
 /// Boolean setting of a block; anything but an explicit boolean yields `default`.
 pub(crate) fn setting_bool(
     node: &crate::flow_engine::types::FlowNode,

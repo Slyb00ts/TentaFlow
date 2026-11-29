@@ -168,7 +168,8 @@ const CORE_TOOL_GROUPS = [
     icon: 'folder',
     titleKey: 'tools_core_project',
     subKey: 'tools_core_project_sub',
-    names: ['core.project_search', 'core.project_list_sources', 'core.case_save', 'core.project_case_save'],
+    names: ['core.project_list', 'core.project_search', 'core.project_list_sources', 'core.project_file_summaries',
+      'core.project_digest', 'core.case_save', 'core.project_case_save'],
   },
   {
     id: 'code',

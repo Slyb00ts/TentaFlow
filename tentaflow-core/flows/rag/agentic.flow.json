@@ -1,0 +1,289 @@
+{
+  "id": "agentic",
+  "name": "RAG — wyszukiwanie przez agenta",
+  "description": "Alternatywne flow wyszukiwania RAG dla czatu Projektów. Najpierw jedno zwykłe wyszukiwanie samym pytaniem (wektor pytania → baza wektorowa → ustawienie wyników → zebranie kontekstu). Potem agent „RAG Badacz” czyta pytanie z tym, co już znaleziono, i sam dokłada resztę: układa kilka sformułowań naraz, wywołuje wyszukiwanie w bazie projektu tyle razy, ile potrzebuje, sięga po streszczenia plików. Po nim: ułożenie wszystkich fragmentów w kontekst i źródła → historia rozmowy → agent „RAG Odpowiedź” → wynik, a za odpowiedzią agent „RAG Weryfikator odpowiedzi”.",
+  "nodes": [
+    {
+      "id": "trigger",
+      "type": "trigger",
+      "config": {},
+      "position": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "seed",
+      "type": "rag_query_seed",
+      "config": {},
+      "position": {
+        "x": 360,
+        "y": 0
+      }
+    },
+    {
+      "id": "embed_query",
+      "type": "embeddings",
+      "config": {
+        "model": "rag-embeddings"
+      },
+      "position": {
+        "x": 720,
+        "y": 0
+      }
+    },
+    {
+      "id": "retrieve",
+      "type": "vector",
+      "config": {
+        "op": "search",
+        "namespace": "passages",
+        "metric": "cosine",
+        "top_k": 24,
+        "lexical": true,
+        "output_fields": [
+          "text",
+          "doc_id",
+          "chunk_index",
+          "collection_id",
+          "path",
+          "location"
+        ],
+        "lookup_places": 2
+      },
+      "position": {
+        "x": 1080,
+        "y": 0
+      }
+    },
+    {
+      "id": "rerank",
+      "type": "reranker",
+      "config": {
+        "mode": "model",
+        "model": "rag-reranker",
+        "top_n": 6,
+        "keep_top": 2
+      },
+      "position": {
+        "x": 1440,
+        "y": 0
+      }
+    },
+    {
+      "id": "accumulate",
+      "type": "rag_accumulate",
+      "config": {},
+      "position": {
+        "x": 1800,
+        "y": 0
+      }
+    },
+    {
+      "id": "researcher",
+      "type": "agent",
+      "position": {
+        "x": 2160,
+        "y": 0
+      },
+      "config": {
+        "agent_id": "00000000-0000-4000-8000-00000000009a"
+      }
+    },
+    {
+      "id": "finalize",
+      "type": "rag_finalize",
+      "config": {
+        "unconfirmed_notice": "Nie potrafię potwierdzić odpowiedzi w źródłach: {figures} nie występuje w żadnym fragmencie, na którym odpowiedź miała się opierać. Zadaj pytanie bardziej szczegółowo albo sprawdź dokument.",
+        "max_passages": 12
+      },
+      "position": {
+        "x": 2520,
+        "y": 0
+      }
+    },
+    {
+      "id": "history",
+      "type": "conversation_history",
+      "config": {
+        "require_session": false,
+        "max_message_chars": 4000,
+        "max_chars": 12000
+      },
+      "position": {
+        "x": 2880,
+        "y": 0
+      }
+    },
+    {
+      "id": "answer",
+      "type": "agent",
+      "config": {
+        "agent_id": "00000000-0000-4000-8000-000000000091"
+      },
+      "position": {
+        "x": 3240,
+        "y": 0
+      },
+      "label": "Odpowiedź (agent)"
+    },
+    {
+      "id": "check_gate",
+      "type": "condition",
+      "config": {
+        "field": "rag_overview_done",
+        "operator": "exists"
+      },
+      "position": {
+        "x": 3600,
+        "y": 200
+      },
+      "label": "Odpowiedź z przeglądu plików?"
+    },
+    {
+      "id": "check",
+      "type": "rag_answer_check",
+      "config": {
+        "rejected_notice": "{answer}\n\n**Uwaga — odpowiedź niepotwierdzona.** Weryfikator nie znalazł pełnego pokrycia w cytowanych fragmentach: {reason} Sprawdź to w dokumencie, zanim się na tym oprzesz."
+      },
+      "position": {
+        "x": 3960,
+        "y": 200
+      }
+    },
+    {
+      "id": "checker",
+      "type": "agent",
+      "config": {
+        "agent_id": "00000000-0000-4000-8000-000000000098"
+      },
+      "position": {
+        "x": 4320,
+        "y": 200
+      },
+      "label": "Weryfikator (agent)"
+    },
+    {
+      "id": "check_verdict",
+      "type": "rag_answer_verdict",
+      "config": {
+        "repair_max_answer_chars": 0
+      },
+      "position": {
+        "x": 4680,
+        "y": 200
+      }
+    },
+    {
+      "id": "out",
+      "type": "output",
+      "config": {
+        "mode": "stream"
+      },
+      "position": {
+        "x": 3600,
+        "y": 0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from_node": "trigger",
+      "to_node": "seed",
+      "from_port": "text",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "seed",
+      "to_node": "embed_query",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "embed_query",
+      "to_node": "retrieve",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "embedding"
+    },
+    {
+      "from_node": "retrieve",
+      "to_node": "rerank",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "json"
+    },
+    {
+      "from_node": "rerank",
+      "to_node": "accumulate",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "json"
+    },
+    {
+      "from_node": "accumulate",
+      "to_node": "researcher",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "researcher",
+      "to_node": "finalize",
+      "from_port": "text",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "finalize",
+      "to_node": "history",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "history",
+      "to_node": "answer",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "any"
+    },
+    {
+      "from_node": "answer",
+      "to_node": "out",
+      "from_port": "stream",
+      "to_port": "text",
+      "data_type": "text"
+    },
+    {
+      "from_node": "answer",
+      "to_node": "check_gate",
+      "from_port": "text",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "check",
+      "to_node": "checker",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "checker",
+      "to_node": "check_verdict",
+      "from_port": "text",
+      "to_port": "in",
+      "data_type": "text"
+    },
+    {
+      "from_node": "check_gate",
+      "to_node": "check",
+      "from_port": "false",
+      "to_port": "in",
+      "data_type": "any"
+    }
+  ]
+}

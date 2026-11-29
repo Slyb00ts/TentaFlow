@@ -26,6 +26,7 @@ use crate::flow_engine::node_adapter::{
     ExecutionContext, NodeAdapter, PortSpec, StreamProducerAdapter,
 };
 use crate::flow_engine::node_adapters::agent_context::BLOCK_REASONING_META;
+use crate::flow_engine::node_adapters::tool_exec::{RAG_CITATIONS_META, RAG_OVERVIEW_META};
 use crate::flow_engine::subflow_runner::{SubflowRunnerSlot, MAX_SUBFLOW_DEPTH};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 
@@ -268,6 +269,13 @@ impl NodeAdapter for AgentNodeAdapter {
             out.meta.insert("agent_run_id".into(), agent_run_id);
         }
         out.meta.insert("agent_exit_reason".into(), exit_reason);
+        // The fragments the agent's searches returned are what its footnotes
+        // point at; the caller settles the answer against this list.
+        for key in [RAG_CITATIONS_META, RAG_OVERVIEW_META] {
+            if let Some(value) = child_final.meta.get(key) {
+                out.meta.insert(key.into(), value.clone());
+            }
+        }
 
         Ok(out)
     }
