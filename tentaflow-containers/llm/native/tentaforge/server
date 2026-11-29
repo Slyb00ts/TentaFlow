@@ -54,7 +54,11 @@ update() {
   if [[ ! -x "$SERVER_BIN" || "$(cat "$BUILT_MARK" 2>/dev/null)" != "$head" ]]; then
     command -v cargo >/dev/null 2>&1 || die "cargo (Rust) is required to build the engine"
     log "build tenta at $head"
-    cargo build --release --locked -p tenta --manifest-path "$SRC_DIR/runtime/Cargo.toml"
+    # From the engine's own tree and into it: cargo reads its configuration
+    # from the working directory, and a caller's (a TentaFlow checkout names
+    # another target directory) must not move or reshape the build.
+    (cd "$SRC_DIR/runtime" \
+      && cargo build --release --locked -p tenta --target-dir "$SRC_DIR/runtime/target")
     [[ -x "$SERVER_BIN" ]] || die "the build produced no tenta binary"
     echo "$head" > "$BUILT_MARK"
   fi

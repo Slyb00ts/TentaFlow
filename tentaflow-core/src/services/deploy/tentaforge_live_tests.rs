@@ -116,13 +116,24 @@ impl LiveTile {
         use crate::services::handles_cache::{BackendHandle, LiveHandlesCache};
 
         let home = LiveHome::new();
-        std::fs::create_dir_all(home.dir.path().join("containers")).unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tentaflow-containers"),
-            home.dir.path().join("containers/tentaflow-containers"),
-        )
-        .unwrap();
+        // The containers tree as an installed node holds it for this engine:
+        // its launcher and its image's context, and nothing else of a checkout
+        // (an image's build context is the whole tree it is given).
+        let containers = home.dir.path().join("containers/tentaflow-containers/llm");
+        for part in ["native", "docker"] {
+            let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../tentaflow-containers/llm")
+                .join(part)
+                .join("tentaforge");
+            std::fs::create_dir_all(containers.join(part)).unwrap();
+            let copied = std::process::Command::new("cp")
+                .arg("-rp")
+                .arg(&from)
+                .arg(containers.join(part))
+                .status()
+                .unwrap();
+            assert!(copied.success(), "{}", from.display());
+        }
         before(home.dir.path());
 
         let conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -145,9 +156,27 @@ impl LiveTile {
         }
         let job = super::create_deploy_job(method, &manifest, &config, &db, "node-live", None, None)
             .expect("deploy job");
-        let outcome = super::deploy(job, method, &manifest, &config, &ports, &db, &cipher, None)
-            .await
-            .expect("the tile deploys");
+        // What the launcher and the engine say goes to the test's output.
+        let (log, mut lines) = tokio::sync::broadcast::channel(4096);
+        tokio::spawn(async move {
+            while let Ok(message) = lines.recv().await {
+                if let super::BusMessage::Line(line) = message {
+                    println!("DEPLOY {}", line.line);
+                }
+            }
+        });
+        let outcome = super::deploy(
+            job,
+            method,
+            &manifest,
+            &config,
+            &ports,
+            &db,
+            &cipher,
+            Some(log),
+        )
+        .await
+        .expect("the tile deploys");
         let service_id = outcome.endpoint.handle.id;
         let running = Running {
             db: db.clone(),
@@ -404,12 +433,21 @@ impl BuiltEngine {
             home.path().join("engine/src/runtime/target/release/tenta"),
             "echo \"SERVED $*\"",
         );
-        for tool in ["git", "cargo"] {
-            script(
-                home.path().join("bin").join(tool),
-                &format!("echo {tool} >> '{}'\nexit 1", called.display()),
-            );
-        }
+        // `git` fails unless the test says the source can be fetched, and then
+        // names a commit that is not the built one; `cargo` records where it
+        // was run and with which words.
+        script(
+            home.path().join("bin/git"),
+            &format!(
+                "echo git >> '{0}'\n[ -n \"$SOURCE_MOVED\" ] || exit 1\n\
+                 case \"$*\" in *rev-parse*) echo moved ;; esac",
+                called.display()
+            ),
+        );
+        script(
+            home.path().join("bin/cargo"),
+            &format!("echo \"cargo in $(pwd): $*\" >> '{}'", called.display()),
+        );
         Self { home }
     }
 
@@ -470,6 +508,22 @@ fn the_launcher_fetches_and_builds_at_a_deploy_alone() {
     let (served, tools) = engine.start(&container);
     assert!(served.contains("SERVED "), "{served}");
     assert_eq!(tools, "", "a container's restart fetched or built");
+
+    // A deploy that finds the source moved builds in the engine's own tree and
+    // into it, whatever directory (and whatever cargo configuration above it)
+    // the launcher was started from.
+    let tree = engine.home.path().join("engine/src/runtime");
+    let (served, tools) = engine.start(&[(super::DEPLOY_ENV, one), ("SOURCE_MOVED", one)]);
+    assert!(served.contains("SERVED "), "{served}");
+    let built = format!(
+        "cargo in {0}: build --release --locked -p tenta --target-dir {0}/target\n",
+        tree.display()
+    );
+    assert!(tools.ends_with(&built), "{tools}");
+    assert_eq!(
+        std::fs::read_to_string(engine.home.path().join("engine/built-commit")).unwrap(),
+        "moved\n"
+    );
 }
 
 fn capital_question(model: &str) -> crate::api::openai::types::RerankRequest {
