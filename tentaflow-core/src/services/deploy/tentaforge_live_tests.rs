@@ -416,7 +416,8 @@ async fn the_tentaforge_image_reranks_on_the_card() {
 /// roads serve that copy.** Over an empty models root the engine's container
 /// fetches the Polish voice and speaks; the files lie under
 /// `<models root>/tentaforge` and belong to the root's owner, not to the
-/// container's root; the native tile then speaks from the same files and
+/// container's root, and they are left in the node's Hugging Face cache for
+/// the other engines; the native tile then speaks from the same files and
 /// fetches nothing. The root starts with a `tentaforge` directory that root
 /// owns and nobody else enters, as a container that ran as root left it. The
 /// voice runs on the CPU, so no card is needed.
@@ -456,6 +457,25 @@ async fn a_container_fetches_a_voice_and_the_native_tile_speaks_from_the_same_fi
         after_the_container.uid(),
         std::fs::metadata(models.path()).unwrap().uid(),
         "the container's engine writes as the owner of the models root"
+    );
+    // The same bytes are in the node's Hugging Face cache, where the other
+    // engines look: one file under two names, not a second copy.
+    let voice = "pl/pl_PL/darkman/medium/pl_PL-darkman-medium.onnx";
+    let snapshots = models.path().join("models--rhasspy--piper-voices/snapshots");
+    let commit = std::fs::read_dir(&snapshots)
+        .expect("the engine left the voice in the node's hub cache")
+        .next()
+        .expect("one commit")
+        .unwrap()
+        .path();
+    assert_eq!(
+        std::fs::metadata(commit.join(voice)).unwrap().ino(),
+        std::fs::metadata(
+            models.path().join("tentaforge/models/piper-pl_pl-darkman-medium").join(voice)
+        )
+        .unwrap()
+        .ino(),
+        "the hub cache holds the engine's file itself"
     );
 
     let from_the_node =
@@ -500,7 +520,8 @@ impl BuiltEngine {
         std::fs::write(home.path().join("engine/built-commit"), "built\n").unwrap();
         script(
             home.path().join("engine/src/runtime/target/release/tenta"),
-            "echo \"SERVED $*\"\n[ \"$1\" = --version ] || echo \"CACHE ${XDG_CACHE_HOME:-none}\"",
+            "echo \"SERVED $*\"\n[ \"$1\" = --version ] || echo \"CACHE ${XDG_CACHE_HOME:-none}\"\n\
+             [ \"$1\" = --version ] || echo \"HUB ${HF_HUB_CACHE:-none} ${HUGGINGFACE_HUB_CACHE:-none} ${HF_HOME:-none}\"",
         );
         // `git` fails unless the test says the source can be fetched, and then
         // names a commit that is not the built one; `cargo` records where it
@@ -536,6 +557,8 @@ impl BuiltEngine {
             .env_remove("TENTAFLOW_CREDENTIAL_FILE")
             .env_remove("TENTAFORGE_MODELS_ROOT")
             .env_remove("HF_HOME")
+            .env_remove("HF_HUB_CACHE")
+            .env_remove("HUGGINGFACE_HUB_CACHE")
             .env_remove("XDG_CACHE_HOME")
             .env("PATH", path)
             .env("TENTAFORGE_HOME", self.home.path().join("engine"))
@@ -600,8 +623,10 @@ fn the_launcher_fetches_and_builds_at_a_deploy_alone() {
 
 /// **The engine's models lie under the node's shared models root**: the root
 /// TentaFlow hands every native engine (`HF_HOME`), and in the image the
-/// directory that root is mounted at. Started by hand with neither, the engine
-/// keeps its own cache.
+/// directory that root is mounted at. The hub's cache the engine shares with
+/// the node's other engines is the one TentaFlow names natively, and in a
+/// container, which is handed the host's paths, the mounted root. Started by
+/// hand with neither, the engine keeps its own cache.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_launcher_keeps_the_engines_models_under_the_shared_root() {
@@ -613,16 +638,22 @@ fn the_launcher_keeps_the_engines_models_under_the_shared_root() {
 
     let (served, _) = engine.start(&[("HF_HOME", shared.as_path())]);
     assert!(served.contains(&format!("CACHE {}\n", shared.display())), "{served}");
+    assert!(served.contains(&format!("HUB none none {}\n", shared.display())), "{served}");
     assert!(shared.is_dir(), "the launcher makes a models root that is not there yet");
 
+    // A container is handed the host's paths, which it does not hold.
     let (served, _) = engine.start(&[
         ("HF_HOME", shared.as_path()),
+        ("HF_HUB_CACHE", shared.as_path()),
+        ("HUGGINGFACE_HUB_CACHE", shared.as_path()),
         ("TENTAFORGE_MODELS_ROOT", mounted.as_path()),
     ]);
     assert!(served.contains(&format!("CACHE {}\n", mounted.display())), "{served}");
+    assert!(served.contains(&format!("HUB {0} {0} {0}\n", mounted.display())), "{served}");
 
     let (served, _) = engine.start(&[]);
     assert!(served.contains("CACHE none\n"), "{served}");
+    assert!(served.contains("HUB none none none\n"), "{served}");
 }
 
 fn capital_question(model: &str) -> crate::api::openai::types::RerankRequest {
